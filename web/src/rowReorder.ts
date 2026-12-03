@@ -41,6 +41,19 @@ export function shiftFor(k: number, from: number, to: number, height: number): n
   return 0;
 }
 
+/**
+ * Where the dragged row is drawn mid-drag (its translateY, px): held to the gap it will drop into, so it
+ * never hangs over the rows around it. `tops` / `bottoms` are the rows' layout edges (page px, measured
+ * once at the start). Going down, the rows it passes move up by its height and the gap ends where row
+ * `to` ended; going up, the gap starts where row `to` started. Where it drops is still decided by the
+ * pointer (`dropIndex`), not by this.
+ */
+export function slotOffset(tops: readonly number[], bottoms: readonly number[], from: number, to: number): number {
+  if (to > from) return bottoms[to]! - bottoms[from]!;
+  if (to < from) return tops[to]! - tops[from]!;
+  return 0;
+}
+
 /** A keyboard step: ArrowUp / ArrowDown move one place, held at either end. null: not a move key. */
 export function stepIndex(at: number, key: string, length: number): number | null {
   if (key === "ArrowUp") return Math.max(0, at - 1);

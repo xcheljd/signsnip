@@ -1,6 +1,25 @@
 import { describe, expect, it } from "vitest";
 import { moveItem, shiftFor } from "../web/src/rowReorder";
-import { rowsThatMove, transitionAllowed } from "../web/src/viewTransition";
+import { barsNeeded, rowsThatMove, transitionAllowed } from "../web/src/viewTransition";
+
+describe("barsNeeded: when the sticky bars are captured above moving rows", () => {
+  const box = (top: number, bottom: number) => ({ top, bottom, left: 0, right: 1000 });
+  const header = box(0, 57), printBar = box(740, 800);
+  it("a swap of two rows clear of every bar: not needed", () => {
+    expect(barsNeeded([box(300, 345), box(345, 390)], [header, printBar], true)).toBe(false);
+  });
+  it("a swap where a row touches a bar (half under the header, or the print bar): needed", () => {
+    expect(barsNeeded([box(40, 85), box(85, 130)], [header, printBar], true)).toBe(true);
+    expect(barsNeeded([box(700, 745), box(655, 700)], [header, printBar], true)).toBe(true);
+  });
+  it("anything but a swap (a long move, an add, a remove): always needed", () => {
+    expect(barsNeeded([box(300, 345)], [header, printBar], false)).toBe(true);
+    expect(barsNeeded([], [header], false)).toBe(true);
+  });
+  it("rows side by side with a bar but not under it don't count", () => {
+    expect(barsNeeded([box(300, 345), box(345, 390)], [{ top: 300, bottom: 400, left: 1000, right: 1200 }], true)).toBe(false);
+  });
+});
 
 describe("shiftFor: rows a dragged row passes move aside by its height", () => {
   const H = 45;

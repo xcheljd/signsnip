@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { memo, useRef } from "react";
 import { PencilRulerIcon, PlusIcon, SaveIcon } from "lucide-react";
 import { resolveTemplate, usedFields, withTemplate } from "../../src/core/template";
 import type { Preset, Sign, Template } from "../../src/core/types";
@@ -40,7 +40,8 @@ export function SignFormButtons({ editing, canSubmit, onCancel }: { editing: boo
   );
 }
 
-export function SignEditor({
+/** Memoised: App passes stable handlers (useStableHandlers), so batch edits below the card don't redraw it. */
+export const SignEditor = memo(function SignEditor({
   draft, set, brands, presets, templates, editing, editTitle, canSubmit, onSubmit, onCancel, onSavePreset, onPickPreset, onDeletePreset, onEditTemplate,
 }: {
   draft: Sign; set: (patch: Partial<Sign>) => void; brands: BrandWithLogo[]; presets: Preset[]; templates: Template[]; editing: boolean;
@@ -220,4 +221,4 @@ export function SignEditor({
       </CardFooter>
     </Card>
   );
-}
+});

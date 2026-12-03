@@ -1,5 +1,7 @@
 import { PDFDocument, PrintScaling, clip, degrees, endPath, popGraphicsState, pushGraphicsState, rectangle, rgb, type PDFFont, type PDFImage, type PDFPage } from "pdf-lib";
-import fontkit from "@pdf-lib/fontkit";
+import plainFontkit from "@pdf-lib/fontkit";
+import { cachingFontkit } from "./font-cache.js";
+import { deflateCache } from "./deflate-cache.js";
 import { cellRect, sheetGeometry, MAX_PAGES } from "./geometry.js";
 import { fitLogo, type Measure } from "./layout.js";
 import { getBrand, listTemplates, logoInfo, readBackground, readLogo, readRules } from "./store.js";
@@ -21,12 +23,17 @@ function fontBytes(weight: "bold" | "regular"): Promise<Uint8Array> {
   if (!b) { b = fontSource(weight); fontCache.set(weight, b); }
   return b;
 }
+/** each font file parsed once and each string laid out once, for every PDF (font-cache.ts) */
+const fontkit = cachingFontkit(plainFontkit);
+/** logos and font files compressed once, for every PDF (deflate-cache.ts) */
+const deflates = deflateCache();
 type Fonts = Record<"bold" | "regular", PDFFont>;
 const hex = (c: string) => rgb(parseInt(c.slice(1, 3), 16) / 255, parseInt(c.slice(3, 5), 16) / 255, parseInt(c.slice(5, 7), 16) / 255);
 
 async function newDoc(title: string) {
   const doc = await PDFDocument.create();
   doc.registerFontkit(fontkit);
+  deflates.attach(doc.context);
   doc.setTitle(title);
   doc.setProducer("SignSnip");
   // Ask viewers to default the print dialog to "Actual size" (honoured by Acrobat/most PDF viewers).

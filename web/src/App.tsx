@@ -23,6 +23,7 @@ import { SignEditor, SignFormButtons } from "./SignEditor";
 import { editLabel } from "./editLabel";
 import { cn } from "@/lib/utils";
 import { useBatch } from "./useBatch";
+import { useStableHandlers } from "./useStableHandlers";
 import { useTheme } from "./theme";
 import { enterToAct } from "./enterKey";
 import { LABEL_TEXT } from "./inputHints";
@@ -157,7 +158,8 @@ function SignoApp() {
   const checkKey = JSON.stringify([batch.items, logosKey(brands), templates.map((t) => t.updatedAt), rules]);
   useEffect(() => {
     if (!batch.items.length) { setWarnings([]); return; }
-    const t = setTimeout(() => { api.check(batch.items).then(setWarnings).catch((e) => console.error("sign check failed:", e)); }, 400);
+    // keep(): the same warnings as before are the same list, so the batch rows that show them don't redraw
+    const t = setTimeout(() => { api.check(batch.items).then((w) => setWarnings(keep(w))).catch((e) => console.error("sign check failed:", e)); }, 400);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [checkKey]);
@@ -321,6 +323,17 @@ function SignoApp() {
     } catch (e) { fail(e); }
   };
 
+  // the sign card's handlers keep their identity, so the (memoised) card redraws only when what it shows changes,
+  // not on every tick, quantity or move in the batch below it
+  const editorHandlers = useStableHandlers({
+    set,
+    onEditTemplate: () => setTab("templates"),
+    onSubmit: submit, onCancel: cancelEdit,
+    onSavePreset: () => { if (!draft) return; setPresetName(`${draft.collection} ${draft.kind === "price" ? `$${draft.price}` : `${draft.percent}%`}`); setPresetDialog(true); },
+    onPickPreset: (p: Preset) => { setDraft((d) => (d ? { ...p.sign, id: editing ?? uid(), copies: d.copies } : d)); },
+    onDeletePreset: deletePreset,
+  });
+
   const warnedRows = new Set(warnings.filter((w) => w.level === "warn").flatMap((w) => w.items));
   const g = sheetGeometry(batch.options);
   const signCount = batch.items.reduce((a, s) => a + s.copies, 0);
@@ -379,19 +392,17 @@ function SignoApp() {
         <BrandsTab brands={brands} refresh={async () => { await refresh(); }} focusBrand={focusBrand} onFocused={() => setFocusBrand(null)} />
       </TabsContent>
 
+      {/* keepMounted (like Templates): coming back to Make signs shows what is there instead of building the form,
+          the whole batch and the sheet preview again (on a 45-row batch that took about half a second on an iPad) */}
       <TabsContent value="make" className="mx-auto grid w-full max-w-7xl grid-cols-1 items-start gap-4 p-3 pb-16 sm:p-6 lg:grid-cols-[1fr_20rem]"
-        style={{ "--chrome": `${chromeH}px` } as React.CSSProperties}>
+        style={{ "--chrome": `${chromeH}px` } as React.CSSProperties} keepMounted>
         {/* the form and the preview side by side from 768 px (a narrower preview below 1024), so the sign stays
             in view while it is changed; the preview stays under the header while the form scrolls */}
         <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-[minmax(0,1fr)_15rem] lg:col-span-2 lg:grid-cols-[1fr_20rem]">
         {draft && (
           <SignEditor
-            draft={draft} set={set} brands={brands} presets={presets} templates={templates} editing={!!editing} editTitle={editTitle} canSubmit={canSubmit}
-            onEditTemplate={() => setTab("templates")}
-            onSubmit={submit} onCancel={cancelEdit}
-            onSavePreset={() => { setPresetName(`${draft.collection} ${draft.kind === "price" ? `$${draft.price}` : `${draft.percent}%`}`); setPresetDialog(true); }}
-            onPickPreset={(p) => { setDraft({ ...p.sign, id: editing ?? uid(), copies: draft.copies }); }}
-            onDeletePreset={deletePreset}
+            draft={draft} brands={brands} presets={presets} templates={templates} editing={!!editing} editTitle={editTitle} canSubmit={canSubmit}
+            {...editorHandlers}
           />
         )}
 

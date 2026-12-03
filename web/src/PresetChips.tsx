@@ -49,6 +49,8 @@ export function PresetChips({ presets, onPick, onDelete }: { presets: Preset[]; 
     const line = row.current, m = measure.current;
     if (!line || !m) return;
     const calc = () => {
+      // hidden (another tab is open): nothing to measure; keep the last answer until it shows again
+      if (!line.clientWidth) return;
       const kids = [...m.children] as HTMLElement[];
       const w = (el: HTMLElement) => el.getBoundingClientRect().width;
       const lead = kids[0]!, more = kids[kids.length - 1]!, chips = kids.slice(1, -1);

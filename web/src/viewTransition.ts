@@ -22,6 +22,20 @@ export function rowsThatMove(before: readonly string[], after: readonly string[]
   return [...out];
 }
 
+export interface Box { top: number; bottom: number; left: number; right: number }
+const overlaps = (a: Box, b: Box) => a.top < b.bottom && b.top < a.bottom && a.left < b.right && b.left < a.right;
+
+/**
+ * Whether the sticky bars (and toasts) must be captured above the rows. Capturing them costs a good part
+ * of a move's frame, so it is skipped for the common case where it can't matter: two rows that swap
+ * places (a one-step move: each lands exactly where the other was) and neither touches a bar now.
+ * Anything else (longer moves, rows coming or going, a row under a bar) captures them as before.
+ */
+export function barsNeeded(moving: readonly Box[], bars: readonly Box[], swap: boolean): boolean {
+  if (!swap) return true;
+  return moving.some((r) => bars.some((b) => overlaps(r, b)));
+}
+
 type Doc = Document & { startViewTransition?: (update: () => void) => { finished: Promise<void>; ready: Promise<void>; updateCallbackDone: Promise<void>; skipTransition: () => void } };
 
 /** sticky bars and toasts are captured too, above the rows (z-index in styles.css), so a sliding row never covers them */
@@ -61,7 +75,11 @@ export function animateRows(ids: readonly string[], update: () => void, atOnce: 
   const nameOf = new Map(ids.map((id, k) => [id, `vt-row-${n}-${k}`]));
   const name = (el: HTMLElement, value: string) => { el.style.viewTransitionName = value; named.add(el); };
   const nameRows = (els: HTMLElement[]) => { for (const el of els) name(el, nameOf.get(el.dataset.rowId!)!); };
-  const nameAbove = () => { for (const [sel, v] of ABOVE) { const el = document.querySelector<HTMLElement>(sel); if (el) name(el, v); } };
+  const bars = ABOVE.flatMap(([sel, v]) => { const el = document.querySelector<HTMLElement>(sel); return el ? [{ el, v }] : []; });
+  // a swap is two rows that are both on the page before and after (each takes the other's place)
+  const swap = ids.length === 2 && before.length === 2;
+  const withBars = barsNeeded(before.map((el) => el.getBoundingClientRect()), bars.map((b) => b.el.getBoundingClientRect()), swap);
+  const nameAbove = () => { if (withBars) for (const b of bars) name(b.el, b.v); };
 
   nameRows(before);
   nameAbove();

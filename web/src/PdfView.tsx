@@ -36,8 +36,10 @@ export function PdfView({
   useEffect(() => {
     if (fixed !== "fill" || !outer.current) return;
     const el = outer.current;
-    const ro = new ResizeObserver(() => setAvail(Math.floor(el.clientWidth)));
-    ro.observe(el); setAvail(Math.floor(el.clientWidth));
+    // a hidden tab measures 0: keep the last real width, so the pages aren't dropped and drawn again on the way back
+    const read = () => { const w = Math.floor(el.clientWidth); if (w > 0) setAvail(w); };
+    const ro = new ResizeObserver(read);
+    ro.observe(el); read();
     return () => ro.disconnect();
   }, [fixed]);
   const width = fixed === "fill" ? avail : fixed;

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Batch, Sign } from "../../src/core/types";
-import { dropIndex, edgeSpeed, moveItem, passedThreshold, reorderText, shiftFor, stepIndex } from "./rowReorder";
+import { dropIndex, edgeSpeed, moveItem, passedThreshold, reorderText, shiftFor, slotOffset, stepIndex } from "./rowReorder";
 import { animateRows, rowsThatMove } from "./viewTransition";
 
 type Update = (fn: (b: Batch) => Batch, opts?: { undo?: string; coalesce?: string; animate?: "now" | "undo"; also?: () => void }) => boolean | void;
@@ -10,7 +10,7 @@ type Update = (fn: (b: Batch) => Batch, opts?: { undo?: string; coalesce?: strin
 interface PointerDrag {
   id: string; from: number; pointerId: number;
   x0: number; y0: number; scroll0: number; started: boolean;
-  row: HTMLElement | null; rows: HTMLElement[]; mids: number[]; height: number;
+  row: HTMLElement | null; rows: HTMLElement[]; mids: number[]; tops: number[]; bottoms: number[]; height: number;
   /** the px each other row is shifted by now (0: in its place) */
   shifts: number[];
   lastY: number; to: number; raf: number; at: number;
@@ -25,7 +25,8 @@ interface PointerDrag {
  *
  * A pointer drag moves the real row with a transform (so its cells keep the table's column widths),
  * and the rows between where it was and where it would land move aside by its height (transform
- * too), so the gap is always where it will land. The batch changes once, on release. A keyboard move
+ * too), so the gap is always where it will land; the row itself sits in that gap (`slotOffset`), never
+ * over its neighbours. The batch changes once, on release. A keyboard move
  * shows the rows in the new order while the row is held, and changes the batch once, on drop.
  * Every finished move is one `update(..., { undo: "Moved row" })`; rows slide into place
  * (viewTransition.ts) unless the system asks for reduced motion.
@@ -150,11 +151,11 @@ export function useRowReorder({ items, update, wrap }: { items: Sign[]; update: 
     const bottom = bar && bar.height ? Math.min(window.innerHeight, bar.top) : window.innerHeight;
     return { top: Math.max(0, chrome), bottom };
   };
-  /** move the lifted row under the pointer, work out where it would land and open the gap there */
+  /** work out where the lifted row would land, open the gap there and put the row in it (never over its neighbours) */
   const follow = (d: PointerDrag) => {
     const y = d.lastY + window.scrollY;
-    if (d.row) d.row.style.transform = `translateY(${y - (d.y0 + d.scroll0)}px)`;
     const to = dropIndex(d.mids, d.from, y);
+    if (d.row) d.row.style.transform = `translateY(${slotOffset(d.tops, d.bottoms, d.from, to)}px)`;
     if (to === d.to) return;
     d.to = to;
     d.rows.forEach((r, k) => {
@@ -204,7 +205,7 @@ export function useRowReorder({ items, update, wrap }: { items: Sign[]; update: 
     e.currentTarget.setPointerCapture(e.pointerId);
     drag.current = {
       id: s.id, from: i, pointerId: e.pointerId, x0: e.clientX, y0: e.clientY, scroll0: window.scrollY, started: false,
-      row: null, rows: [], mids: [], height: 0, shifts: [], lastY: e.clientY, to: i, raf: 0, at: 0, esc: null,
+      row: null, rows: [], mids: [], tops: [], bottoms: [], height: 0, shifts: [], lastY: e.clientY, to: i, raf: 0, at: 0, esc: null,
     };
   };
   const onPointerMove = (e: React.PointerEvent<HTMLElement>) => {
@@ -218,6 +219,8 @@ export function useRowReorder({ items, update, wrap }: { items: Sign[]; update: 
       const sy = window.scrollY;
       const rects = d.rows.map((r) => r.getBoundingClientRect());
       d.mids = rects.map((r) => r.top + sy + r.height / 2);
+      d.tops = rects.map((r) => r.top + sy);
+      d.bottoms = rects.map((r) => r.bottom + sy);
       d.shifts = rects.map(() => 0);
       d.row = d.rows[d.from] ?? null;
       d.height = rects[d.from]?.height ?? 0;
@@ -242,14 +245,21 @@ export function useRowReorder({ items, update, wrap }: { items: Sign[]; update: 
     if (d) { cancelAnimationFrame(d.raf); if (d.esc) window.removeEventListener("keydown", d.esc, true); }
   }, []);
 
-  const gripProps = (s: Sign, i: number) => ({
+  // the grip's props: one function for the hook's whole life, whose handlers always reach this render's code,
+  // so a memoised row (BatchRow) that skipped a redraw still behaves like the newest one
+  const latest = useRef({ onKeyDown, onBlur, onPointerDown, onPointerMove, onPointerUp, onPointerCancel });
+  latest.current = { onKeyDown, onBlur, onPointerDown, onPointerMove, onPointerUp, onPointerCancel };
+  const gripProps = useCallback((s: Sign, i: number) => ({
     "data-grip": s.id,
-    "aria-pressed": held?.id === s.id,
-    onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => onKeyDown(e, s, i),
-    onBlur: () => onBlur(s),
-    onPointerDown: (e: React.PointerEvent<HTMLElement>) => onPointerDown(e, s, i),
-    onPointerMove, onPointerUp, onPointerCancel, onLostPointerCapture: onPointerCancel,
-  });
+    "aria-pressed": heldRef.current?.id === s.id,
+    onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => latest.current.onKeyDown(e, s, i),
+    onBlur: () => latest.current.onBlur(s),
+    onPointerDown: (e: React.PointerEvent<HTMLElement>) => latest.current.onPointerDown(e, s, i),
+    onPointerMove: (e: React.PointerEvent<HTMLElement>) => latest.current.onPointerMove(e),
+    onPointerUp: (e: React.PointerEvent<HTMLElement>) => latest.current.onPointerUp(e),
+    onPointerCancel: (e: React.PointerEvent<HTMLElement>) => latest.current.onPointerCancel(e),
+    onLostPointerCapture: (e: React.PointerEvent<HTMLElement>) => latest.current.onPointerCancel(e),
+  }), []);
 
   return { order, held, status, gripProps };
 }
