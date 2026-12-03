@@ -8,6 +8,10 @@ import * as api from "./api";
 import { brandSaveDecision, type BrandFields } from "./brandEdit";
 import { LOW_DPI, brandProblems, filterBrands, nextOpen, printedDpi, refusedJustNow, showBrandSearch, tapTarget, type EditorFlush } from "./brandList";
 import { logoVersion, logosKey } from "./logoVersion";
+import { enterToAct } from "./enterKey";
+import { focusAfterRemoval } from "./focusNext";
+import { byAttr, focusWhen } from "./focusRecovery";
+import { NAME_TEXT } from "./inputHints";
 import { usePdf } from "./App";
 import { RowLogo, useHeaderHeight } from "./BatchPanel";
 import { PdfView } from "./PdfView";
@@ -110,12 +114,12 @@ export function BrandsTab({ brands, refresh, focusBrand, onFocused }: {
     <div className="flex flex-col gap-4">
       <Card>
         <CardHeader>
-          <CardTitle>Add a brand</CardTitle>
+          <CardTitle id="add-brand-title" tabIndex={-1} className="outline-none focus-visible:ring-3 focus-visible:ring-ring/50">Add a brand</CardTitle>
           <CardDescription>Then drop a logo (PNG, JPG, WebP or SVG) in its box. Empty margins are trimmed and the logo is fitted to the sign; use the size slider if it looks too small.</CardDescription>
         </CardHeader>
         <CardContent>
           <InputGroup className="max-w-md">
-            <InputGroupInput aria-label="Brand name" placeholder="Brand name" value={newName} onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && add()} />
+            <InputGroupInput aria-label="Brand name" placeholder="Brand name" value={newName} {...NAME_TEXT} onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => { if (enterToAct(e)) void add(); }} />
             <InputGroupAddon align="inline-end">
               <InputGroupButton variant="default" disabled={!newName.trim()} onClick={add}><PlusIcon data-icon="inline-start" />Add</InputGroupButton>
             </InputGroupAddon>
@@ -127,7 +131,7 @@ export function BrandsTab({ brands, refresh, focusBrand, onFocused }: {
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <InputGroup className="max-w-md">
             <InputGroupAddon><SearchIcon /></InputGroupAddon>
-            <InputGroupInput type="search" aria-label="Search brands" placeholder="Search brands" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <InputGroupInput type="search" aria-label="Search brands" placeholder="Search brands" value={query} autoCapitalize="none" autoCorrect="off" spellCheck={false} enterKeyHint="search" onChange={(e) => setQuery(e.target.value)} />
           </InputGroup>
           {query.trim() && <span role="status" className="text-sm text-muted-foreground">{shown.length} of {count(brands.length, "brand")}</span>}
         </div>
@@ -149,7 +153,13 @@ export function BrandsTab({ brands, refresh, focusBrand, onFocused }: {
           <BrandRow key={b.id} b={b} open={open === b.id} landed={landed === b.id} scrollMargin={headerH + 12} onTap={() => void go(tapTarget(open, b.id))}>
             {open === b.id && (
               <BrandEditor b={b} run={run} refresh={refresh} handle={editor} onHeld={setHeld}
-                onDeleted={() => { editor.current = null; setHeld(false); setOpen(null); }} />
+                onDeleted={() => {
+                  editor.current = null; setHeld(false); setOpen(null);
+                  // its delete dialog is closed and its row is going: focus the next brand's row (else the one before, else "Add a brand")
+                  const next = focusAfterRemoval(shown.map((x) => x.id), [b.id], b.id);
+                  focusWhen(() => !byAttr("data-brand-row", b.id),
+                    () => (next && byAttr("data-brand-row", next)?.querySelector<HTMLElement>("[data-slot=accordion-trigger]")) || document.getElementById("add-brand-title"));
+                }} />
             )}
           </BrandRow>
         ))}
@@ -212,6 +222,8 @@ function BrandEditor({ b, run, refresh, handle, onHeld, onDeleted }: {
   const [scale, setScale] = useState(b.logoScale);
   const [over, setOver] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  /** Delete was confirmed: the dialog doesn't hand focus back to the Delete button (it goes with the brand) */
+  const deleting = useRef(false);
   /** which fields just saved (the "Saved" note), and which failed and why (`empty`: the name box was emptied) */
   const [saved, setSaved] = useState<{ fields: BrandField[]; at: number } | null>(null);
   const [error, setError] = useState<{ fields: BrandField[]; message: string; empty?: boolean } | null>(null);
@@ -384,9 +396,9 @@ function BrandEditor({ b, run, refresh, handle, onHeld, onDeleted }: {
               <FieldLabel htmlFor={`n-${b.id}`}>Name</FieldLabel>
               <SavedNote show={!!saved?.fields.includes("name")} />
             </div>
-            <Input id={`n-${b.id}`} value={name} aria-invalid={!!failed("name") || undefined} aria-describedby={failed("name") ? `n-${b.id}-error` : undefined}
+            <Input id={`n-${b.id}`} value={name} {...NAME_TEXT} aria-invalid={!!failed("name") || undefined} aria-describedby={failed("name") ? `n-${b.id}-error` : undefined}
               onChange={(e) => { setName(e.target.value); if (error?.empty) { setError(null); refusedAt.current = 0; } }} onBlur={() => commit("blur")}
-              onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
+              onKeyDown={(e) => { if (enterToAct(e)) e.currentTarget.blur(); }} />
             {failed("name") && <FieldError id={`n-${b.id}-error`}>Not saved: {failed("name")}</FieldError>}
           </Field>
           <Field data-invalid={!!failed("collections") || undefined}>
@@ -394,7 +406,8 @@ function BrandEditor({ b, run, refresh, handle, onHeld, onDeleted }: {
               <FieldLabel htmlFor={`c-${b.id}`}>Collections</FieldLabel>
               <SavedNote show={!!saved?.fields.includes("collections")} />
             </div>
-            <Textarea id={`c-${b.id}`} rows={4} className="resize-none" value={cols} aria-invalid={!!failed("collections") || undefined}
+            {/* one collection per line: Return starts a new line ("enter") */}
+            <Textarea id={`c-${b.id}`} rows={4} className="resize-none" value={cols} {...NAME_TEXT} enterKeyHint="enter" aria-invalid={!!failed("collections") || undefined}
               aria-describedby={failed("collections") ? `c-${b.id}-error` : undefined}
               onChange={(e) => setCols(e.target.value)} onBlur={() => commit("blur")} />
             {failed("collections") && <FieldError id={`c-${b.id}-error`}>Not saved: {failed("collections")}</FieldError>}
@@ -403,17 +416,21 @@ function BrandEditor({ b, run, refresh, handle, onHeld, onDeleted }: {
         </FieldGroup>
       </CardContent>
       <CardFooter className="mt-4 gap-2">
-        <Button variant="outline" className="text-destructive" onClick={() => setConfirmDelete(true)}><Trash2Icon data-icon="inline-start" />Delete</Button>
+        <Button variant="outline" className="text-destructive" onClick={() => { deleting.current = false; setConfirmDelete(true); }}><Trash2Icon data-icon="inline-start" />Delete</Button>
       </CardFooter>
       <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
-        <AlertDialogContent>
+        {/* "Keep it" returns focus to Delete; after a delete the list puts it on the next brand (onDeleted), so not back on a button about to go */}
+        <AlertDialogContent finalFocus={() => !deleting.current}>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete {b.name}?</AlertDialogTitle>
             <AlertDialogDescription>Its logo file is deleted too, and this can't be undone. Signs already in the batch will print without a logo.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep it</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={() => { setConfirmDelete(false); run(async () => { await api.removeBrand(b.id); onDeleted(); }, `Deleted “${b.name}”`); }}>Delete</AlertDialogAction>
+            <AlertDialogAction variant="destructive" onClick={() => {
+              deleting.current = true; setConfirmDelete(false);
+              void run(async () => { await api.removeBrand(b.id); onDeleted(); }, `Deleted “${b.name}”`);
+            }}>Delete</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
+import { SIGN_TEXT } from "./inputHints";
 
 /**
  * Pick a common word, "None", or type your own: one control instead of a text box plus
@@ -35,7 +36,7 @@ export function ChoiceOrOwn({
         <ToggleGroupItem value="__own" type="button" aria-controls={own ? id : undefined} id={ownId}>Own word</ToggleGroupItem>
       </ToggleGroup>
       {own && (
-        <Input ref={input} id={id} className="w-56" value={value} maxLength={maxLength} placeholder={placeholder}
+        <Input ref={input} id={id} className="w-56" value={value} maxLength={maxLength} placeholder={placeholder} {...SIGN_TEXT}
           aria-labelledby={`${labelId} ${ownId}`} onChange={(e) => onChange(e.target.value)} />
       )}
     </div>

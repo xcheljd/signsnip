@@ -4,6 +4,8 @@ import { toast } from "sonner";
 import { count } from "../../src/core/words";
 import type { Batch } from "../../src/core/types";
 import * as api from "./api";
+import { enterToAct } from "./enterKey";
+import { LABEL_TEXT } from "./inputHints";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -40,7 +42,7 @@ export function ShareBatchDialog({ open, onClose, batch, defaultName }: { open: 
         </DialogHeader>
         <Field>
           <FieldLabel htmlFor="share-batch-name">Name</FieldLabel>
-          <Input id="share-batch-name" maxLength={60} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void share(); } }} />
+          <Input id="share-batch-name" maxLength={60} value={name} {...LABEL_TEXT} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (enterToAct(e)) { e.preventDefault(); void share(); } }} />
           <FieldDescription>The other person sees it under this name in their saved batches.</FieldDescription>
         </Field>
         <Alert>

@@ -44,7 +44,10 @@ export function NumField({
     setText(fmt(c)); if (c !== value) onChange(c);
   };
   const props = {
+      // the keyboard: digits (a decimal point too when the value has decimals); Return reads "done" (a form's Enter
+      // still submits it). Values are still parsed and clamped here, so type stays text (no number spinners)
       inputMode: (decimals ? "decimal" : "numeric") as "decimal" | "numeric",
+      enterKeyHint: "done" as const,
       value: text,
       onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
         setText(e.target.value);

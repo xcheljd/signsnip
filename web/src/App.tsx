@@ -24,6 +24,10 @@ import { editLabel } from "./editLabel";
 import { cn } from "@/lib/utils";
 import { useBatch } from "./useBatch";
 import { useTheme } from "./theme";
+import { enterToAct } from "./enterKey";
+import { LABEL_TEXT } from "./inputHints";
+import { focusAfterRemoval } from "./focusNext";
+import { byAttr, focusInside, focusWhen } from "./focusRecovery";
 import { ChevronLeftIcon, ChevronRightIcon, DownloadIcon, MonitorIcon, MoonIcon, PrinterIcon, ScissorsIcon, SunIcon } from "lucide-react";
 import { ALL_PAGES_KEY, clampPage, pageOfRow, pagesOneAtATime } from "./sheetPager";
 import { PRINT_SETTINGS_KEY } from "./printSummary";
@@ -228,17 +232,30 @@ function SignoApp() {
     if (id) setReturnTo({ id, flash: false, n: Date.now() });
   };
 
-  /** One tap deletes a preset; the toast's Undo puts exactly that preset back in its place (nothing else changes). */
+  /**
+   * One tap deletes a preset; the toast's Undo puts exactly that preset back in its place (nothing else changes).
+   * Focus, if it was on the deleted chip's ×, goes to the next chip's × (else the one before, else the sign card's
+   * title); an Undo pressed from the keyboard focuses the preset it brought back.
+   */
   const deletePreset = async (p: Preset) => {
     const index = presets.findIndex((x) => x.id === p.id);
+    const from = focusInside(byAttr("data-preset", p.id));
+    // the chips on the page, in order (chips folded away under "Show all" aren't rendered)
+    const order = [...document.querySelectorAll<HTMLElement>("[data-preset]")].map((el) => el.dataset.preset!);
     try { await api.removePreset(p.id); await refresh(); } catch (e) { fail(e); return; }
+    if (from) {
+      const next = focusAfterRemoval(order, [p.id], p.id);
+      focusWhen(() => !byAttr("data-preset", p.id), () => (next && byAttr("data-preset", next)?.querySelector<HTMLElement>("[data-preset-delete]")) || document.getElementById("sign-card-title"), from);
+    }
     toast(`Deleted preset “${p.name}”`, {
       action: {
         label: "Undo",
-        onClick: async () => {
+        onClick: async (e) => {
+          const undoFrom = focusInside(e.currentTarget);
           try {
             const back = await api.restorePreset(p, Math.max(0, index));
             await refresh();
+            if (undoFrom) focusWhen(() => !!byAttr("data-preset", back.id), () => byAttr("data-preset", back.id)?.querySelector<HTMLElement>("[data-preset-pick]"));
             toast(back.renamed ? `A preset called “${p.name}” was made since, so the deleted one is back as “${back.name}”` : `Preset “${p.name}” is back`);
           } catch (e) { toast.error(`Couldn't bring back preset “${p.name}”: ${(e as Error).message}`); }
         },
@@ -341,7 +358,12 @@ function SignoApp() {
       {/* in the page flow above every tab (same width and padding as the tab below it), so it never covers a control */}
       {problemText && (
         <div className={cn("mx-auto w-full px-3 pt-3 sm:px-6 sm:pt-6", tab === "templates" ? "max-w-[96rem]" : "max-w-7xl")}>
-          <DataNotice text={problemText} onClose={() => setNotice(closeNotice(notice.current ?? parseNoticeMemory(localStorage.getItem("signsnip.dataProblems"))))} />
+          <DataNotice text={problemText} onClose={(from) => {
+            setNotice(closeNotice(notice.current ?? parseNoticeMemory(localStorage.getItem("signsnip.dataProblems"))));
+            // Close goes with the notice: focus (if it was there) moves to the open tab's first heading
+            if (from) focusWhen(() => !document.querySelector("[data-notice=data-problems]"),
+              () => document.querySelector<HTMLElement>("main [role=tabpanel]:not([hidden]) [data-slot=card-title]"), from);
+          }} />
         </div>
       )}
       <TabsContent value="templates" className="mx-auto w-full max-w-[96rem] p-3 sm:p-6" keepMounted>
@@ -505,7 +527,8 @@ function SignoApp() {
           </DialogHeader>
           <Field>
             <FieldLabel htmlFor="pname">Preset name</FieldLabel>
-            <Input id="pname" autoFocus value={presetName} onChange={(e) => setPresetName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && savePreset()} />
+            <Input id="pname" autoFocus value={presetName} {...LABEL_TEXT}
+              onChange={(e) => setPresetName(e.target.value)} onKeyDown={(e) => { if (enterToAct(e)) void savePreset(); }} />
           </Field>
           <DialogFooter>
             <Button variant="outline" onClick={() => setPresetDialog(false)}>Cancel</Button>

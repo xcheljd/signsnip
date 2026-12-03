@@ -7,6 +7,9 @@ import type { Abbreviation, Rules, Sign, Template } from "../../src/core/types";
 import * as api from "./api";
 import { browserMeasure, useSignFonts } from "./designer/measure";
 import { putBack, sameWord } from "./undoDelete";
+import { focusAfterRemoval } from "./focusNext";
+import { byAttr, focusInside, focusWhen } from "./focusRecovery";
+import { MATCH_TEXT, SIGN_TEXT } from "./inputHints";
 import { NumField } from "./NumField";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -25,11 +28,14 @@ let live: { draft: () => Rules; change: (fn: (r: Rules) => Rules) => void } | nu
  * autosaves); after the tab was left, through the stored rules. If the same word was added again
  * since, nothing is put back and the toast says so (the newer one stays).
  */
-async function undoRemove(a: Abbreviation, i: number, refresh: () => Promise<unknown>) {
-  const conflict = () => toast(`“${a.from}” was added again since, so the deleted one wasn't put back`);
+async function undoRemove(a: Abbreviation, i: number, refresh: () => Promise<unknown>): Promise<number | null> {
+  const conflict = () => { toast(`“${a.from}” was added again since, so the deleted one wasn't put back`); return null; };
   try {
+    let at: number | null = null; // where it went back, when the tab is on screen (for focus)
     if (live) {
-      if (!putBack(live.draft().abbreviations, i, a, sameWord)) return conflict();
+      const list = live.draft().abbreviations;
+      if (!putBack(list, i, a, sameWord)) return conflict();
+      at = Math.max(0, Math.min(i, list.length));
       live.change((r) => ({ ...r, abbreviations: putBack(r.abbreviations, i, a, sameWord) ?? r.abbreviations }));
     } else {
       const rules = (await api.getState()).rules;
@@ -39,10 +45,14 @@ async function undoRemove(a: Abbreviation, i: number, refresh: () => Promise<unk
       await refresh();
     }
     toast(`“${a.from}” is back`);
+    return at;
   } catch (e) {
     toast.error(`Couldn't put “${a.from}” back: ${(e as Error).message}`);
+    return null;
   }
 }
+
+const abbrRow = (i: number) => byAttr("data-abbr-index", String(i));
 
 /**
  * Store-wide text-fitting rules: the readable minimum and the abbreviation list, with a
@@ -104,12 +114,34 @@ export function RulesTab({ rules, templates, items, refresh }: { rules: Rules; t
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /** One tap removes; the toast's Undo puts that abbreviation back in its place (and nothing else). */
-  const remove = (i: number) => {
+  /**
+   * One tap removes; the toast's Undo puts that abbreviation back in its place (and nothing else).
+   * Focus, if it was on that Delete, goes to the next abbreviation's Delete (else the one before, else the
+   * "Word or phrase" box); an Undo pressed from the keyboard focuses the word it brought back.
+   */
+  const remove = (i: number, from: Element | null) => {
     const gone = draft.abbreviations[i];
     if (!gone) return;
+    const order = draft.abbreviations.map((_, j) => String(j));
     change((r) => ({ ...r, abbreviations: r.abbreviations.filter((_, j) => j !== i) }));
-    toast(`Deleted “${gone.from}”`, { action: { label: "Undo", onClick: () => void undoRemove(gone, i, refresh) } });
+    if (from) {
+      const next = focusAfterRemoval(order, [String(i)], String(i));
+      const at = next === null ? -1 : Number(next) > i ? Number(next) - 1 : Number(next); // its place once this one is gone
+      focusWhen(() => !from.isConnected || document.activeElement !== from,
+        () => (at >= 0 ? abbrRow(at)?.querySelector<HTMLElement>("[data-abbr-delete]") : null) ?? document.getElementById("abbr-from"), from);
+    }
+    toast(`Deleted “${gone.from}”`, {
+      action: {
+        label: "Undo",
+        onClick: (e) => {
+          const undoFrom = focusInside(e.currentTarget);
+          void undoRemove(gone, i, refresh).then((back) => {
+            const word = () => abbrRow(back ?? -1)?.querySelector<HTMLInputElement>("input");
+            if (back !== null && undoFrom) focusWhen(() => word()?.value === gone.from, word);
+          });
+        },
+      },
+    });
   };
 
   const [from, setFrom] = useState("");
@@ -168,12 +200,12 @@ export function RulesTab({ rules, templates, items, refresh }: { rules: Rules; t
             <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); add(); }}>
               <Field className="w-full sm:w-56">
                 <FieldLabel htmlFor="abbr-from">Word or phrase</FieldLabel>
-                <Input id="abbr-from" placeholder="e.g. Moonphase" value={from} maxLength={40} onChange={(e) => setFrom(e.target.value)} />
+                <Input id="abbr-from" placeholder="e.g. Moonphase" value={from} maxLength={40} {...MATCH_TEXT} onChange={(e) => setFrom(e.target.value)} />
               </Field>
               <ArrowRightIcon className="mb-2 hidden size-4 text-muted-foreground sm:block" aria-hidden />
               <Field className="w-full sm:w-56">
                 <FieldLabel htmlFor="abbr-to">Short</FieldLabel>
-                <Input id="abbr-to" placeholder="e.g. Moon" value={to} maxLength={40} onChange={(e) => setTo(e.target.value)} />
+                <Input id="abbr-to" placeholder="e.g. Moon" value={to} maxLength={40} {...MATCH_TEXT} onChange={(e) => setTo(e.target.value)} />
               </Field>
               <Button type="submit" disabled={!from.trim()}><PlusIcon data-icon="inline-start" />Add</Button>
             </form>
@@ -194,12 +226,12 @@ export function RulesTab({ rules, templates, items, refresh }: { rules: Rules; t
                   {draft.abbreviations.map((a, i) => {
                     const n = usedBy(a);
                     return (
-                      <li key={`${a.from}-${i}`} data-abbr-row="" className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 py-2 @lg/abbr:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_8rem_2rem]">
-                        <Input aria-label={`Word ${i + 1}`} className="col-span-3 @lg/abbr:col-span-1" value={a.from} maxLength={40} onChange={(e) => setAbbr(i, { from: e.target.value })} />
-                        <Input aria-label={`Short form of ${a.from}`} value={a.to} maxLength={40} placeholder="(removed)" onChange={(e) => setAbbr(i, { to: e.target.value })} />
+                      <li key={`${a.from}-${i}`} data-abbr-row="" data-abbr-index={i} className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 py-2 @lg/abbr:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_8rem_2rem]">
+                        <Input aria-label={`Word ${i + 1}`} className="col-span-3 @lg/abbr:col-span-1" value={a.from} maxLength={40} {...MATCH_TEXT} onChange={(e) => setAbbr(i, { from: e.target.value })} />
+                        <Input aria-label={`Short form of ${a.from}`} value={a.to} maxLength={40} placeholder="(removed)" {...MATCH_TEXT} onChange={(e) => setAbbr(i, { to: e.target.value })} />
                         <span className="text-xs">{n ? <Badge variant="secondary">used on {count(n, "sign")}</Badge> : <span className="text-muted-foreground">not needed</span>}</span>
-                        <Button type="button" variant="ghost" size="icon-sm" aria-label={`Delete ${a.from}`}
-                          onClick={() => remove(i)}><Trash2Icon /></Button>
+                        <Button type="button" variant="ghost" size="icon-sm" aria-label={`Delete ${a.from}`} data-abbr-delete=""
+                          onClick={(e) => remove(i, focusInside(e.currentTarget))}><Trash2Icon /></Button>
                       </li>
                     );
                   })}
@@ -235,7 +267,7 @@ function TryIt({ rules, templates }: { rules: Rules; templates: Template[] }) {
       <CardContent className="flex flex-col gap-4">
         <Field>
           <FieldLabel htmlFor="try-name">Collection name</FieldLabel>
-          <Input id="try-name" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} />
+          <Input id="try-name" value={name} maxLength={60} {...SIGN_TEXT} onChange={(e) => setName(e.target.value)} />
         </Field>
         <Field>
           <FieldLabel htmlFor="try-tpl">Template</FieldLabel>

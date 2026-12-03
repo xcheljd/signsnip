@@ -32,19 +32,23 @@ import { Separator } from "@/components/ui/separator";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { enterToAct } from "./enterKey";
+import { LABEL_TEXT } from "./inputHints";
+import { firstRemoved, focusAfterRemoval } from "./focusNext";
+import { byAttr, focusEl, focusInside, focusWhen } from "./focusRecovery";
+import { GRIP_HELP, gripLabel, moveItem } from "./rowReorder";
+import { useRowReorder } from "./useRowReorder";
 
-type Update = (fn: (b: Batch) => Batch, opts?: { undo?: string; coalesce?: string }) => boolean | void;
+type Update = (fn: (b: Batch) => Batch, opts?: { undo?: string; coalesce?: string; onUndo?: (focused: boolean) => void }) => boolean | void;
 const uid = () => crypto.randomUUID();
+
+export { moveItem };
 
 export const offerText = (s: Sign) =>
   s.kind === "price" && s.price ? `${s.priceLabel ? s.priceLabel.toUpperCase() + " " : ""}${money(s.price)}` : `${s.percent}%`;
 
-export function moveItem(items: Sign[], from: number, to: number): Sign[] {
-  const next = [...items];
-  const [x] = next.splice(from, 1);
-  next.splice(to, 0, x!);
-  return next;
-}
+const rowEl = (id: string) => byAttr("data-row-id", id);
+const batchHeading = () => document.getElementById("batch-heading");
 
 function IconButton({ label, children, ...props }: { label: string } & React.ComponentProps<typeof Button>) {
   return (
@@ -82,10 +86,29 @@ export function BatchPanel({
   };
   const allSelected = items.length > 0 && items.every((s) => selected.has(s.id));
   const sel = items.filter((s) => selected.has(s.id));
-  const [drag, setDrag] = useState<number | null>(null);
-  const [overRow, setOverRow] = useState<number | null>(null);
+  /** the table's wrapper: the reorder measures rows in it and draws the drop line in it */
+  const tableWrap = useRef<HTMLDivElement>(null);
+  const reorder = useRowReorder({ items, update, wrap: tableWrap });
+  const helpId = useId();
   /** the bulk bar's "More" (Brand, Template): stays as it was left while this tab is open */
   const [moreOpen, setMoreOpen] = useState(false);
+
+  /** Undo from a removal's toast: when its Undo button had focus, focus goes to the first row it brought back. */
+  const focusRestored = (id: string) => (focused: boolean) => {
+    if (focused) focusWhen(() => !!rowEl(id), () => rowEl(id));
+  };
+  /**
+   * Remove rows. If focus was on the control that goes away (a row's Remove, the bulk bar's Remove),
+   * it moves to the same control on the next row left (else the one before, else the Batch heading).
+   */
+  const removeRows = (ids: string[], label: string, from: Element | null, control: (row: HTMLElement) => HTMLElement | null) => {
+    const order = items.map((s) => s.id);
+    const anchor = firstRemoved(order, ids);
+    update((b) => ({ ...b, items: b.items.filter((s) => !ids.includes(s.id)) }), { undo: label, onUndo: anchor ? focusRestored(anchor) : undefined });
+    if (!from || !anchor) return;
+    const next = focusAfterRemoval(order, ids, anchor);
+    focusWhen(() => ids.every((id) => !rowEl(id)), () => { const r = next ? rowEl(next) : null; return (r && control(r)) ?? batchHeading(); }, from);
+  };
 
   const patchSelected = (patch: Partial<Sign>, label: string) =>
     update((b) => ({ ...b, items: b.items.map((s) => (selected.has(s.id) ? { ...s, ...patch } : s)) }), { undo: `${label} on ${count(sel.length, "row")}` });
@@ -95,7 +118,7 @@ export function BatchPanel({
     // overflow-visible: the card's default overflow-hidden would make it the bulk bar's scroll box, and the bar would never stick
     <Card className="overflow-visible lg:col-span-2">
       <CardHeader>
-        <CardTitle>Batch</CardTitle>
+        <CardTitle id="batch-heading" tabIndex={-1} className="outline-none focus-visible:ring-3 focus-visible:ring-ring/50">Batch</CardTitle>
         <CardDescription>
           {count(total, "sign")} · {count(total ? fill.pages : 0, "page")}
           {total > 0 && fill.pages >= MAX_PAGES - 2 && <span className="font-medium text-warning"> · {fill.pages} of {MAX_PAGES} pages max</span>}
@@ -108,6 +131,8 @@ export function BatchPanel({
         </CardAction>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
+        {/* the one live region for moving rows (always in the page, so its first message is read) */}
+        <p role="status" data-slot="reorder-status" className="sr-only">{reorder.status}</p>
         {!calibrated && items.length > 0 && (
           // the buttons sit beside the text while it has room (16rem) and wrap below it otherwise, so the text never runs under them
           <Alert className="has-data-[slot=alert-action]:pr-2.5">
@@ -187,7 +212,11 @@ export function BatchPanel({
                   <Button type="button" variant="outline" onClick={() => update((b) => ({ ...b, items: b.items.flatMap((s) => (selected.has(s.id) ? [s, { ...s, id: uid() }] : [s])) }), { undo: `Duplicated ${count(sel.length, "row")}` })}>
                     <CopyIcon data-icon="inline-start" />Duplicate
                   </Button>
-                  <Button type="button" variant="destructive" onClick={() => { update((b) => ({ ...b, items: b.items.filter((s) => !selected.has(s.id)) }), { undo: `Removed ${count(sel.length, "row")}` }); setSelected(new Set()); }}>
+                  {/* focus (if it was on this button, which goes with the bar) moves to the checkbox of the row after the first one removed */}
+                  <Button type="button" variant="destructive" onClick={(e) => {
+                    removeRows(sel.map((s) => s.id), `Removed ${count(sel.length, "row")}`, focusInside(e.currentTarget), (r) => r.querySelector<HTMLElement>("[role=checkbox]"));
+                    setSelected(new Set());
+                  }}>
                     <Trash2Icon data-icon="inline-start" />Remove
                   </Button>
                 </div>
@@ -200,7 +229,12 @@ export function BatchPanel({
                 the narrow columns get set widths (the same as their content needed before; wider on touch, where
                 buttons are 44 px), the brand gets 47% of what is left and the sign text the rest (the split
                 ordinary names got before). 100cqw = this wrapper's width, i.e. the table's. */}
-            <div className="@container">
+            <div ref={tableWrap} className="relative @container">
+            {/* where a dragged row will land: a line in the gap (the rows themselves don't move until it is dropped) */}
+            {reorder.marker !== null && (
+              <div aria-hidden data-slot="drop-marker" className="pointer-events-none absolute inset-x-0 z-20 h-0.5 -translate-y-1/2 rounded-full bg-primary" style={{ top: reorder.marker }} />
+            )}
+            <span id={helpId} hidden>{GRIP_HELP}</span>
             <Table className="md:table-fixed max-md:block max-md:[&_tbody]:block max-md:[&_thead]:hidden">
               <TableHeader>
                 <TableRow>
@@ -217,43 +251,47 @@ export function BatchPanel({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {items.map((s, i) => (
+                {/* in the batch's order, or while a row is held with the keyboard, in the order it would make
+                    (k: where it shows; i: the row's place in the batch, which every action and label uses) */}
+                {reorder.order.map((s, k) => { const i = items.indexOf(s); const held = reorder.held?.id === s.id; return (
                   <TableRow
                     key={s.id}
                     data-row-id={s.id}
                     data-flash={s.id === flashId || undefined}
+                    data-held={held || undefined}
                     // focusable from script only: after Update/Cancel the page returns focus to the row
                     tabIndex={-1}
                     data-state={s.id === editingId || selected.has(s.id) ? "selected" : undefined}
-                    className={cn("outline-none max-md:grid max-md:grid-cols-[auto_minmax(0,1fr)_auto] max-md:items-center max-md:gap-x-2 max-md:gap-y-2 max-md:px-1 max-md:py-3",
-                      drag === i && "opacity-40", overRow === i && drag !== i && "border-t-2 border-t-primary",
+                    // scroll margins: a row brought into view (keyboard move) clears the sticky header and bulk bar, and the print bar
+                    className={cn("scroll-mt-[calc(var(--chrome,0px)+4rem)] scroll-mb-20 outline-none max-md:grid max-md:grid-cols-[auto_minmax(0,1fr)_auto] max-md:items-center max-md:gap-x-2 max-md:gap-y-2 max-md:px-1 max-md:py-3",
+                      // lifted by a pointer: the real row follows it (transform), above the others, so the cells keep their columns
+                      "data-dragging:relative data-dragging:z-10 data-dragging:bg-card data-dragging:shadow-lg",
+                      // held with the keyboard: ringed until it is dropped
+                      "data-held:ring-2 data-held:ring-primary data-held:ring-inset",
                       // just updated: a primary tint and ring (not teal: teal means selected)
                       s.id === flashId && "bg-primary/10 ring-2 ring-primary ring-inset")}
-                    onDragOver={(e) => { if (drag !== null) { e.preventDefault(); setOverRow(i); } }}
-                    onDrop={(e) => { e.preventDefault(); if (drag !== null && drag !== i) update((b) => ({ ...b, items: moveItem(b.items, drag, i) }), { undo: "Moved row" }); setDrag(null); setOverRow(null); }}
                   >
-                    {/* the grip fills its whole cell (32 px wide with a mouse, 60 px on touch, the row's height) */}
+                    {/* the grip fills its whole cell (32 px wide with a mouse, 60 px on touch, the row's height). It is a
+                        button: drag it (mouse, pen or finger; only the grip stops the page scrolling), or Space and the arrows */}
                     <TableCell className="relative p-0 max-md:hidden">
-                      <span
-                        draggable
-                        role="button"
-                        tabIndex={-1}
-                        aria-label={`Drag row ${i + 1}`}
-                        className="absolute inset-0 flex cursor-grab items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground active:cursor-grabbing"
-                        onDragStart={(e) => { setDrag(i); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", String(i)); }}
-                        onDragEnd={() => { setDrag(null); setOverRow(null); }}
+                      <button
+                        type="button"
+                        aria-label={gripLabel(held ? reorder.held!.row : i + 1)}
+                        aria-describedby={helpId}
+                        {...reorder.gripProps(s, i)}
+                        className="absolute inset-0 flex cursor-grab touch-none items-center justify-center text-muted-foreground outline-none select-none [-webkit-touch-callout:none] hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset active:cursor-grabbing aria-pressed:bg-primary/15 aria-pressed:text-foreground"
                       >
                         <GripVerticalIcon className="size-4" />
-                      </span>
+                      </button>
                     </TableCell>
                     <TableCell className="max-md:p-0 max-md:pl-1">
                       <Checkbox aria-label={`Select row ${i + 1}`} checked={selected.has(s.id)}
                         onCheckedChange={(c) => { const n = new Set(selected); if (c) n.add(s.id); else n.delete(s.id); setSelected(n); }} />
                     </TableCell>
-                    <TableCell className="text-muted-foreground max-md:hidden">{i + 1}</TableCell>
+                    <TableCell className="text-muted-foreground max-md:hidden">{k + 1}</TableCell>
                     <TableCell className="max-md:min-w-0 max-md:p-0">
                       <div className="flex min-w-0 items-center gap-2">
-                        <span className="text-xs text-muted-foreground tabular-nums md:hidden">{i + 1}</span>
+                        <span className="text-xs text-muted-foreground tabular-nums md:hidden">{k + 1}</span>
                         <RowLogo brand={brands.find((b) => b.id === s.brandId)} />
                         <span className="truncate" title={brands.find((b) => b.id === s.brandId)?.name ?? s.brandId}>{brands.find((b) => b.id === s.brandId)?.name ?? s.brandId}</span>
                       </div>
@@ -279,11 +317,12 @@ export function BatchPanel({
                       <div className="flex justify-end">
                         <IconButton label="Edit" onClick={() => onEdit(i)}><PencilIcon /></IconButton>
                         <IconButton label="Duplicate" onClick={() => update((b) => ({ ...b, items: [...b.items.slice(0, i + 1), { ...s, id: uid() }, ...b.items.slice(i + 1)] }))}><CopyIcon /></IconButton>
-                        <IconButton label="Remove" onClick={() => update((b) => ({ ...b, items: b.items.filter((x) => x.id !== s.id) }), { undo: `Removed row ${i + 1}` })}><Trash2Icon /></IconButton>
+                        <IconButton label="Remove" data-row-action="remove"
+                          onClick={(e) => removeRows([s.id], `Removed row ${i + 1}`, focusInside(e.currentTarget), (r) => r.querySelector<HTMLElement>("[data-row-action=remove]"))}><Trash2Icon /></IconButton>
                       </div>
                     </TableCell>
                   </TableRow>
-                ))}
+                ); })}
               </TableBody>
             </Table>
             </div>
@@ -487,7 +526,7 @@ function BulkNumber({ label, onApply, className = "w-40", ...num }: { label: str
       <FieldLabel htmlFor={`bulk-${label.toLowerCase()}`}>{label}</FieldLabel>
       <div className="flex gap-1">
         <NumField {...num} id={`bulk-${label.toLowerCase()}`} stepper={`bulk ${label.toLowerCase()}`} allowEmpty className={className} value={v} onChange={setV}
-          onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => { if (e.key === "Enter" && v) { e.preventDefault(); onApply(v); } }} />
+          onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => { if (enterToAct(e) && v) { e.preventDefault(); onApply(v); } }} />
         <Button type="button" variant="outline" disabled={!v} onClick={() => v && onApply(v)}>Set</Button>
       </div>
     </Field>
@@ -505,21 +544,31 @@ function SavedBatches({ batch, saved, update, refresh }: { batch: Batch; saved: 
     if (!name.trim()) return;
     try { await api.saveBatchAs(name.trim(), batch); await refresh(); toast(`Saved “${name.trim()}”`); setCurrent(name.trim()); setName(""); } catch (e) { toast.error((e as Error).message); }
   };
-  /** One tap deletes; the toast's Undo writes back exactly what was deleted (see restoreSavedBatch for a name reused since). */
-  const remove = async (s: api.SavedSummary) => {
+  /**
+   * One tap deletes; the toast's Undo writes back exactly what was deleted (see restoreSavedBatch for a name reused since).
+   * Focus, if it was on that Delete, goes to the next saved batch's Delete, else the one before, else the name box above the list.
+   */
+  const remove = async (s: api.SavedSummary, from: Element | null) => {
+    const order = saved.map((x) => x.id);
     let full: SavedBatch;
     try {
       full = await api.loadSaved(s.id); // the whole thing, kept by the toast for Undo
       await api.deleteSaved(s.id);
+      // focus moves before the row goes: the popover would otherwise take it itself
+      const next = focusAfterRemoval(order, [s.id], s.id);
+      if (from && document.activeElement === from) focusEl((next && byAttr("data-saved", next)?.querySelector<HTMLElement>("[data-saved-delete]")) || document.getElementById("save-name")!);
       await refresh();
     } catch (e) { toast.error((e as Error).message); return; }
     toast(`Deleted “${s.name}”`, {
       action: {
         label: "Undo",
-        onClick: async () => {
+        onClick: async (e) => {
+          const undoFrom = focusInside(e.currentTarget);
           try {
             const back = await api.restoreSaved(full);
             await refresh();
+            // the restored batch, if the list is still open; else the button that opens it
+            if (undoFrom) focusWhen(() => true, () => byAttr("data-saved", back.id)?.querySelector<HTMLElement>("[data-saved-load]") ?? document.querySelector<HTMLElement>("[data-saved-trigger]"));
             toast(back.renamed ? `A batch called “${full.name}” was saved since, so the deleted one is back as “${back.name}”` : `“${full.name}” is back`);
           } catch (e) { toast.error(`Couldn't bring back “${full.name}”: ${(e as Error).message}`); }
         },
@@ -539,13 +588,14 @@ function SavedBatches({ batch, saved, update, refresh }: { batch: Batch; saved: 
     <ShareBatchDialog open={sharing} onClose={() => setSharing(false)} batch={batch} defaultName={current || `Batch ${new Date().toLocaleDateString()}`} />
     <OpenBatchFile fileRef={sharedFile} update={update} refresh={refresh} />
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger render={<Button type="button" variant="outline" size="sm" />}><ArchiveIcon data-icon="inline-start" />Saved batches</PopoverTrigger>
+      <PopoverTrigger render={<Button type="button" variant="outline" size="sm" data-saved-trigger="" />}><ArchiveIcon data-icon="inline-start" />Saved batches</PopoverTrigger>
       <PopoverContent align="end" className="w-80" aria-label="Saved batches">
         <div className="flex flex-col gap-3">
           <Field>
             <FieldLabel htmlFor="save-name">Save this batch</FieldLabel>
             <InputGroup>
-              <InputGroupInput id="save-name" placeholder="e.g. Holiday sale" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && save()} />
+              <InputGroupInput id="save-name" placeholder="e.g. Holiday sale" value={name} {...LABEL_TEXT}
+                onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (enterToAct(e)) void save(); }} />
               <InputGroupAddon align="inline-end"><InputGroupButton variant="default" disabled={!name.trim() || !batch.items.length} onClick={save}>Save</InputGroupButton></InputGroupAddon>
             </InputGroup>
           </Field>
@@ -553,12 +603,12 @@ function SavedBatches({ batch, saved, update, refresh }: { batch: Batch; saved: 
           {saved.length === 0 ? <p className="text-sm text-muted-foreground">No saved batches yet.</p> : (
             <div className="flex max-h-72 flex-col gap-1 overflow-y-auto">
               {saved.map((s) => (
-                <div key={s.id} className="flex items-center gap-2 rounded-md p-1 hover:bg-muted">
-                  <button type="button" className="flex min-w-0 flex-1 flex-col items-start rounded-sm px-1 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50" onClick={() => load(s)}>
+                <div key={s.id} data-saved={s.id} className="flex items-center gap-2 rounded-md p-1 hover:bg-muted">
+                  <button type="button" data-saved-load="" className="flex min-w-0 flex-1 flex-col items-start rounded-sm px-1 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50" onClick={() => load(s)}>
                     <span className="truncate text-sm font-medium">{s.name}</span>
                     <span className="text-xs text-muted-foreground">{count(s.signs, "sign")} · {new Date(s.savedAt).toLocaleDateString()}</span>
                   </button>
-                  <IconButton label={`Delete “${s.name}”`} onClick={() => remove(s)}><Trash2Icon /></IconButton>
+                  <IconButton label={`Delete “${s.name}”`} data-saved-delete="" onClick={(e) => remove(s, focusInside(e.currentTarget))}><Trash2Icon /></IconButton>
                 </div>
               ))}
             </div>

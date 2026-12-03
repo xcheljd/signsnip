@@ -34,7 +34,8 @@ export function useBatch(onRemote: (s: api.State) => void) {
     setCanUndo(past.current.length > 0);
   }, []);
 
-  const update = useCallback((fn: (b: Batch) => Batch, opts: { undo?: string; coalesce?: string } = {}) => {
+  /** `onUndo`: after the toast's Undo undid this change; `focused` says the Undo button had focus (focus then goes where the change came back) */
+  const update = useCallback((fn: (b: Batch) => Batch, opts: { undo?: string; coalesce?: string; onUndo?: (focused: boolean) => void } = {}) => {
     const prev = ref.current;
     const next = fn(prev);
     if (next === prev) return true;
@@ -56,8 +57,8 @@ export function useBatch(onRemote: (s: api.State) => void) {
       toast(opts.undo, {
         action: {
           label: "Undo",
-          onClick: () => {
-            if (past.current.at(-1)?.id === id) undo();
+          onClick: (e) => {
+            if (past.current.at(-1)?.id === id) { undo(); opts.onUndo?.(document.activeElement === e.currentTarget); }
             else toast("You've changed things since. Use the Undo button (or Ctrl+Z) to step back.");
           },
         },

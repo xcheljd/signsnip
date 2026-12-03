@@ -41,6 +41,9 @@ import { cn } from "@/lib/utils";
 import { controlHasKey, describeTarget, destructiveAllowed } from "./keys";
 import { canvasFit } from "./canvasFit";
 import { useMedia } from "./useMedia";
+import { focusAfterRemoval } from "../focusNext";
+import { byAttr, focusInside, focusWhen } from "../focusRecovery";
+import { LABEL_TEXT } from "../inputHints";
 
 /** key-order-independent fingerprint (server JSON and local objects list keys in different orders) */
 const canon = (v: unknown): unknown =>
@@ -101,6 +104,8 @@ export function TemplatesTab({
   const [long, setLong] = useState(false);
   const [pending, setPending] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  /** a template delete was confirmed: its dialog doesn't hand focus back to the Delete button */
+  const deletingTemplate = useRef(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [importPreview, setImportPreview] = useState<{ raw: unknown; preview: api.SetPreview } | null>(null);
@@ -202,7 +207,19 @@ export function TemplatesTab({
 
   const setObj = (id: string, patch: Partial<TemplateObject>, coalesce?: string) =>
     change((t) => ({ ...t, objects: t.objects.map((o) => (o.id === id ? ({ ...o, ...patch } as TemplateObject) : o)) }), coalesce ?? `${id}:${Object.keys(patch).join(",")}`);
-  const removeObj = (id: string) => { change((t) => ({ ...t, objects: t.objects.filter((o) => o.id !== id) })); setSelected(null); };
+  /**
+   * Delete an object. When focus was in its inspector (its Delete button), which goes with it, focus moves to the
+   * next object in the template's Objects list (else the one before, else the list's heading). The canvas keeps
+   * focus after the Delete key: it doesn't go away.
+   */
+  const removeObj = (id: string) => {
+    const from = focusInside(document.querySelector("[data-object-inspector]"));
+    const order = draftRef.current?.objects.map((o) => o.id) ?? [];
+    change((t) => ({ ...t, objects: t.objects.filter((o) => o.id !== id) })); setSelected(null);
+    if (!from) return;
+    const next = focusAfterRemoval(order, [id], id);
+    focusWhen(() => !from.isConnected, () => (next && byAttr("data-object-item", next)) || document.getElementById("objects-heading"), from);
+  };
   const duplicateObj = (id: string) => {
     const t = draftRef.current; const o = t?.objects.find((x) => x.id === id);
     if (!t || !o) return;
@@ -433,7 +450,7 @@ export function TemplatesTab({
             <Button type="button" variant="outline" size="sm" disabled={!dirty} onClick={revert}>Discard changes</Button>
             <Button type="button" size="sm" disabled={!dirty} onClick={save}><SaveIcon data-icon="inline-start" />Save template</Button>
             {resettable && <IconTip label="Reset to the original layout" onClick={() => setConfirmReset(true)}><RotateCcwIcon /></IconTip>}
-            {!isBuiltin(draft.id) && <IconTip label="Delete template" className="text-destructive" onClick={() => setConfirmDelete(true)}><Trash2Icon /></IconTip>}
+            {!isBuiltin(draft.id) && <IconTip label="Delete template" className="text-destructive" onClick={() => { deletingTemplate.current = false; setConfirmDelete(true); }}><Trash2Icon /></IconTip>}
           </CardAction>
         </CardHeader>
           {/* one row from 1024 px: when the toolbar is short of room (under 40rem; 42rem on touch, where buttons are
@@ -545,7 +562,7 @@ export function TemplatesTab({
                 })()}
               </p>
               <ul className="flex flex-col gap-2">
-                {[...rowProblems].sort((a, b) => Number(a.d.harmless) - Number(b.d.harmless)).map((p, k) => (
+                {rowProblems.toSorted((a, b) => Number(a.d.harmless) - Number(b.d.harmless)).map((p, k) => (
                   <li key={k} className="flex items-start gap-2">
                     <TriangleAlertIcon className={cn("mt-0.5 size-4 shrink-0", p.d.harmless ? "text-muted-foreground" : "text-warning")} />
                     <span className="min-w-0 flex-1">Row {p.i + 1}: {p.message}</span>
@@ -600,7 +617,8 @@ export function TemplatesTab({
       </AlertDialog>
 
       <AlertDialog open={confirmDelete && !isBuiltin(draft.id)} onOpenChange={setConfirmDelete}>
-        <AlertDialogContent>
+        {/* "Keep it" returns focus to the Delete button; after a delete, focus goes to the template that opens instead */}
+        <AlertDialogContent finalFocus={() => !deletingTemplate.current}>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete “{draft.name}”?</AlertDialogTitle>
             <AlertDialogDescription>
@@ -611,8 +629,16 @@ export function TemplatesTab({
           <AlertDialogFooter>
             <AlertDialogCancel>Keep it</AlertDialogCancel>
             <AlertDialogAction variant="destructive" onClick={async () => {
+              deletingTemplate.current = true;
               setConfirmDelete(false); // base-nova's Action button doesn't close the dialog by itself
-              try { await api.deleteTemplate(draft.id); await refresh(); toast(`Deleted “${draft.name}”`); open(templates.find((t) => t.id !== draft.id)?.id ?? "percent"); setCurrentId(templates.find((t) => t.id !== draft.id)?.id ?? "percent"); } catch (e) { toast.error((e as Error).message); }
+              // the template after it in the list opens (else the one before), and focus goes to it: its row in the
+              // list from 1280 px, the template picker below that
+              const gone = draft.id;
+              const next = focusAfterRemoval(templates.map((t) => t.id), [gone], gone) ?? "percent";
+              try {
+                await api.deleteTemplate(gone); await refresh(); toast(`Deleted “${draft.name}”`); open(next); setCurrentId(next);
+                focusWhen(() => !byAttr("data-template", gone), () => byAttr("data-template", next) ?? document.getElementById("template-picker"));
+              } catch (e) { toast.error((e as Error).message); }
             }}>Delete</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -666,7 +692,7 @@ function ExportDialog({ open, onOpenChange, templates, current, dirty }: { open:
         </DialogHeader>
         <Field>
           <FieldLabel htmlFor="set-name">Set name</FieldLabel>
-          <Input id="set-name" placeholder="e.g. Holiday 2026" value={name} onChange={(e) => setName(e.target.value)} />
+          <Input id="set-name" placeholder="e.g. Holiday 2026" value={name} {...LABEL_TEXT} onChange={(e) => setName(e.target.value)} />
         </Field>
         <Field>
           <div className="flex items-center justify-between">

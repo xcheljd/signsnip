@@ -4,6 +4,7 @@ import { resolveTemplate, usedFields, withTemplate } from "../../src/core/templa
 import type { Preset, Sign, Template } from "../../src/core/types";
 import type { BrandWithLogo } from "./api";
 import { ChoiceOrOwn } from "./ChoiceOrOwn";
+import { SIGN_TEXT } from "./inputHints";
 import { NumField } from "./NumField";
 import { PresetChips } from "./PresetChips";
 import { Button } from "@/components/ui/button";
@@ -80,9 +81,10 @@ export function SignEditor({
   return (
     <Card>
       <CardHeader>
+        {/* sign-card-title: where focus lands when the last preset is deleted (focusable from script only) */}
         {editing
-          ? <CardTitle className="min-w-0 truncate" title={editTitle ?? undefined}>{editTitle ?? "Editing a sign"}</CardTitle>
-          : <CardTitle>New sign</CardTitle>}
+          ? <CardTitle id="sign-card-title" tabIndex={-1} className="min-w-0 truncate outline-none focus-visible:ring-3 focus-visible:ring-ring/50" title={editTitle ?? undefined}>{editTitle ?? "Editing a sign"}</CardTitle>
+          : <CardTitle id="sign-card-title" tabIndex={-1} className="outline-none focus-visible:ring-3 focus-visible:ring-ring/50">New sign</CardTitle>}
         {presets.length > 0 && (
           <CardDescription>
             <PresetChips presets={presets} onPick={onPickPreset} onDelete={onDeletePreset} />
@@ -137,7 +139,9 @@ export function SignEditor({
                   const q = query.trim().toLowerCase();
                   return !q || suggestions.some((s) => s.toLowerCase() === q) || item.toLowerCase().includes(q);
                 }}>
-                <AutocompleteInput id="collection" ref={collectionRef} maxLength={60} placeholder="Type or pick a collection" />
+                {/* sign text (printed in capitals): capitals on, no autocorrect or spelling marks (names aren't dictionary
+                    words); Enter adds the sign, so the Return key says "done" */}
+                <AutocompleteInput id="collection" ref={collectionRef} maxLength={60} placeholder="Type or pick a collection" {...SIGN_TEXT} />
                 <AutocompleteContent>
                   <AutocompleteEmpty>Press Enter to use “{draft.collection}”</AutocompleteEmpty>
                   <AutocompleteList>
@@ -188,11 +192,11 @@ export function SignEditor({
               <div className="grid gap-4 @md/field-group:grid-cols-[14rem_minmax(0,1fr)]">
                 {!isPrice && <Field>
                   <FieldLabel htmlFor="off">After the number</FieldLabel>
-                  <Input id="off" value={draft.offLabel} maxLength={20} onChange={(e) => set({ offLabel: e.target.value })} />
+                  <Input id="off" value={draft.offLabel} maxLength={20} {...SIGN_TEXT} onChange={(e) => set({ offLabel: e.target.value })} />
                 </Field>}
                 {uses.has("footer") && <Field className={cn(isPrice && "@md/field-group:col-span-2")}>
                   <FieldLabel htmlFor="footer">Footer</FieldLabel>
-                  <Input id="footer" value={draft.footer} maxLength={40} placeholder="(none)" onChange={(e) => set({ footer: e.target.value })} />
+                  <Input id="footer" value={draft.footer} maxLength={40} placeholder="(none)" {...SIGN_TEXT} onChange={(e) => set({ footer: e.target.value })} />
                 </Field>}
               </div>
             )}

@@ -9,6 +9,7 @@ import * as api from "../api";
 import { FIELD_LABELS, backgroundRect } from "../../../src/core/template";
 import { SIGN_H_MM, SIGN_W_MM, TEXT_FIELDS, type Template, type TemplateObject, type TextField, type TextObject } from "../../../src/core/types";
 import { NumField } from "../NumField";
+import { LABEL_TEXT, SIGN_TEXT } from "../inputHints";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldGroup, FieldLabel, FieldSeparator } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -48,10 +49,11 @@ export function InfoTip({ about, children }: { about: string; children: React.Re
 }
 
 /** A titled group of inspector fields. `untitled`: the card above already says it (no second heading). */
-function Section({ title, untitled, children }: { title: string; untitled?: boolean; children: React.ReactNode }) {
+function Section({ title, untitled, headingId, children }: { title: string; untitled?: boolean; headingId?: string; children: React.ReactNode }) {
   return (
     <section aria-label={title} className="flex flex-col gap-4 border-t pt-4 first:border-t-0 first:pt-0">
-      {!untitled && <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{title}</h3>}
+      {/* headingId: focus can land on the heading (from script only), e.g. after the last object is deleted */}
+      {!untitled && <h3 id={headingId} tabIndex={headingId ? -1 : undefined} className="text-xs font-semibold tracking-wide text-muted-foreground uppercase outline-none focus-visible:ring-3 focus-visible:ring-ring/50">{title}</h3>}
       {children}
     </section>
   );
@@ -85,7 +87,8 @@ export function ObjectInspector({
   o, set, onDelete, onDuplicate,
 }: { o: TemplateObject; set: (p: Partial<TemplateObject>) => void; onDelete: () => void; onDuplicate: () => void }) {
   return (
-    <FieldGroup>
+    // data-object-inspector: goes away with the object, so a delete from in here moves focus to the Objects list
+    <FieldGroup data-object-inspector="">
       <div className="flex items-center gap-2">
         <span className="flex size-7 items-center justify-center rounded-md bg-muted text-muted-foreground">{o.type === "logo" ? <ImageIcon className="size-4" /> : <TypeIcon className="size-4" />}</span>
         <span className="min-w-0 flex-1 truncate font-medium">{objectLabel(o)}</span>
@@ -121,7 +124,7 @@ function TextInspector({ o, set }: { o: TextObject; set: (p: Partial<TextObject>
         {o.field === "static" && (
           <Field>
             <FieldLabel htmlFor="obj-text">Text</FieldLabel>
-            <Input id="obj-text" value={o.text} maxLength={80} placeholder="e.g. FINAL SALE" onChange={(e) => set({ text: e.target.value })} />
+            <Input id="obj-text" value={o.text} maxLength={80} placeholder="e.g. FINAL SALE" {...SIGN_TEXT} onChange={(e) => set({ text: e.target.value })} />
           </Field>
         )}
       </Section>
@@ -294,7 +297,7 @@ export function TemplateInspector({
       <Section title="Template" untitled>
         <Field>
           <FieldLabel htmlFor="tpl-name">Template name</FieldLabel>
-          <Input id="tpl-name" value={t.name} maxLength={60} onChange={(e) => set({ name: e.target.value })} />
+          <Input id="tpl-name" value={t.name} maxLength={60} {...LABEL_TEXT} onChange={(e) => set({ name: e.target.value })} />
         </Field>
         <Field>
           <FieldLabel>Prints</FieldLabel>
@@ -335,11 +338,11 @@ export function TemplateInspector({
           </Select>
         </Field>
       </Section>
-      <Section title="Objects">
+      <Section title="Objects" headingId="objects-heading">
         <div className="flex flex-col gap-1">
           {objects.map((o) => (
             // border-0 h-8 px-2 py-0: the 32 px row the plain button was (44 px on touch, from styles.css)
-            <Item key={o.id} render={<button type="button" />} onClick={() => onPick(o.id)} className="h-8 gap-2 rounded-md border-0 px-2 py-0 text-left hover:bg-muted">
+            <Item key={o.id} render={<button type="button" />} data-object-item={o.id} onClick={() => onPick(o.id)} className="h-8 gap-2 rounded-md border-0 px-2 py-0 text-left hover:bg-muted">
               <ItemMedia variant="icon">{o.type === "logo" ? <ImageIcon className="text-muted-foreground" /> : <TypeIcon className="text-muted-foreground" />}</ItemMedia>
               <ItemContent className="min-w-0"><span className="truncate">{objectLabel(o)}</span></ItemContent>
               {o.type === "text" && <ItemActions><span className="text-xs tabular-nums text-muted-foreground">{o.size}pt</span></ItemActions>}

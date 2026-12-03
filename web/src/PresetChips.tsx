@@ -11,11 +11,12 @@ function Chip({ p, onPick, onDelete }: { p: Preset; onPick?: (p: Preset) => void
   // the measuring copy (no handlers) carries no names, so it never matches a label anywhere
   const real = !!onPick;
   return (
-    <span className="inline-flex max-w-full items-center">
-      <Button type="button" variant="secondary" size="sm" className="min-w-0 max-w-48 rounded-r-none" title={real ? p.name : undefined} tabIndex={real ? undefined : -1} onClick={() => onPick?.(p)}>
+    // data-preset*: where focus goes after a delete or an Undo (App.deletePreset); not on the measuring copy
+    <span className="inline-flex max-w-full items-center" data-preset={real ? p.id : undefined}>
+      <Button type="button" variant="secondary" size="sm" className="min-w-0 max-w-48 rounded-r-none" title={real ? p.name : undefined} tabIndex={real ? undefined : -1} data-preset-pick="" onClick={() => onPick?.(p)}>
         <span className="truncate">{p.name}</span>
       </Button>
-      <Button type="button" variant="secondary" size="icon-sm" className="rounded-l-none border-l" aria-label={real ? `Delete preset ${p.name}` : undefined} tabIndex={real ? undefined : -1} onClick={() => onDelete?.(p)}><XIcon /></Button>
+      <Button type="button" variant="secondary" size="icon-sm" className="rounded-l-none border-l" aria-label={real ? `Delete preset ${p.name}` : undefined} tabIndex={real ? undefined : -1} data-preset-delete="" onClick={() => onDelete?.(p)}><XIcon /></Button>
     </span>
   );
 }
