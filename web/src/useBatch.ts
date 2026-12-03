@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { toast } from "sonner";
+import { animateRows, rowsThatMove } from "./viewTransition";
 import { DEFAULT_OPTIONS, type Batch } from "../../src/core/types";
 import * as api from "./api";
 import { batchPages, pageLimitError } from "../../src/core/geometry";
@@ -17,7 +19,8 @@ const MAX_HISTORY = 100;
 export function useBatch(onRemote: (s: api.State) => void) {
   const [batch, setBatch] = useState<Batch>(EMPTY);
   const ref = useRef<Batch>(EMPTY);
-  const past = useRef<{ id: number; batch: Batch }[]>([]);
+  /** `animate`: this change moved rows (a move, an add, a remove), so its undo slides them back */
+  const past = useRef<{ id: number; batch: Batch; animate?: boolean }[]>([]);
   const nextId = useRef(1);
   const lastCoalesce = useRef<{ key: string; at: number } | null>(null);
   const serverJson = useRef("");
@@ -25,17 +28,32 @@ export function useBatch(onRemote: (s: api.State) => void) {
   const [canUndo, setCanUndo] = useState(false);
 
   const commit = (next: Batch) => { ref.current = next; setBatch(next); };
+  /**
+   * Commit with the moving rows sliding into place (viewTransition.ts; at once where it can't run).
+   * The batch ref changes now; the screen changes inside the transition, together with `also`
+   * (state that must render with it, e.g. where focus goes).
+   */
+  const commitMoving = (next: Batch, also?: () => void) => {
+    const before = ref.current.items.map((s) => s.id);
+    ref.current = next;
+    const show = () => { setBatch(ref.current); also?.(); };
+    animateRows(rowsThatMove(before, next.items.map((s) => s.id)), () => flushSync(show), show);
+  };
 
   const undo = useCallback(() => {
     const prev = past.current.pop();
     if (!prev) { toast("Nothing to undo"); return; }
     lastCoalesce.current = null;
-    commit(prev.batch);
+    if (prev.animate) commitMoving(prev.batch); else commit(prev.batch);
     setCanUndo(past.current.length > 0);
   }, []);
 
-  /** `onUndo`: after the toast's Undo undid this change; `focused` says the Undo button had focus (focus then goes where the change came back) */
-  const update = useCallback((fn: (b: Batch) => Batch, opts: { undo?: string; coalesce?: string; onUndo?: (focused: boolean) => void } = {}) => {
+  /**
+   * `onUndo`: after the toast's Undo undid this change; `focused` says the Undo button had focus (focus then goes where the change came back).
+   * `animate`: rows move (a move, an add, a remove): "now" slides them into place and their Undo slides them back; "undo" only
+   * animates the Undo (the screen already shows the change, e.g. a row dropped with the keyboard). `also`: state to render with the change.
+   */
+  const update = useCallback((fn: (b: Batch) => Batch, opts: { undo?: string; coalesce?: string; onUndo?: (focused: boolean) => void; animate?: "now" | "undo"; also?: () => void } = {}) => {
     const prev = ref.current;
     const next = fn(prev);
     if (next === prev) return true;
@@ -46,11 +64,12 @@ export function useBatch(onRemote: (s: api.State) => void) {
     const merge = opts.coalesce && lastCoalesce.current?.key === opts.coalesce && now - lastCoalesce.current.at < 1500;
     const id = nextId.current++;
     if (!merge) {
-      past.current.push({ id, batch: prev });
+      past.current.push({ id, batch: prev, animate: !!opts.animate });
       if (past.current.length > MAX_HISTORY) past.current.shift();
     }
     lastCoalesce.current = opts.coalesce ? { key: opts.coalesce, at: now } : null;
-    commit(next);
+    if (opts.animate === "now") commitMoving(next, opts.also);
+    else { commit(next); opts.also?.(); }
     setCanUndo(true);
     if (opts.undo) {
       // a toast's Undo only undoes *its own* change; if something newer happened, say so

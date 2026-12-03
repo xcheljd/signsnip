@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { Batch, Sign } from "../../src/core/types";
-import { dropIndex, edgeSpeed, moveItem, passedThreshold, reorderText, stepIndex } from "./rowReorder";
+import { dropIndex, edgeSpeed, moveItem, passedThreshold, reorderText, shiftFor, stepIndex } from "./rowReorder";
+import { animateRows, rowsThatMove } from "./viewTransition";
 
-type Update = (fn: (b: Batch) => Batch, opts?: { undo?: string; coalesce?: string }) => boolean | void;
+type Update = (fn: (b: Batch) => Batch, opts?: { undo?: string; coalesce?: string; animate?: "now" | "undo"; also?: () => void }) => boolean | void;
 
-/** A pointer drag in progress (kept in a ref: it changes every frame and only the drop line re-renders). */
+/** A pointer drag in progress (kept in a ref: it changes every frame and nothing re-renders for it). */
 interface PointerDrag {
   id: string; from: number; pointerId: number;
   x0: number; y0: number; scroll0: number; started: boolean;
-  row: HTMLElement | null; mids: number[]; tops: number[]; bottoms: number[]; wrapTop: number;
+  row: HTMLElement | null; rows: HTMLElement[]; mids: number[]; height: number;
+  /** the px each other row is shifted by now (0: in its place) */
+  shifts: number[];
   lastY: number; to: number; raf: number; at: number;
   /** Escape while dragging, on the window: the grip may not have focus (a finger doesn't focus it) */
   esc: ((e: KeyboardEvent) => void) | null;
@@ -19,10 +23,12 @@ interface PointerDrag {
  * capture; the grip alone has touch-action: none, so the rest of the page still scrolls) and with the
  * keyboard (Space picks up, arrows move, Space drops, Escape cancels; Alt+arrow moves one place).
  *
- * A pointer drag moves the real row with a transform (so its cells keep the table's column widths)
- * and shows a line where it will land; the rows only change order on release. A keyboard move
+ * A pointer drag moves the real row with a transform (so its cells keep the table's column widths),
+ * and the rows between where it was and where it would land move aside by its height (transform
+ * too), so the gap is always where it will land. The batch changes once, on release. A keyboard move
  * shows the rows in the new order while the row is held, and changes the batch once, on drop.
- * Every finished move is one `update(..., { undo: "Moved row" })`.
+ * Every finished move is one `update(..., { undo: "Moved row" })`; rows slide into place
+ * (viewTransition.ts) unless the system asks for reduced motion.
  */
 export function useRowReorder({ items, update, wrap }: { items: Sign[]; update: Update; wrap: React.RefObject<HTMLElement | null> }) {
   const [status, setStatus] = useState("");
@@ -41,15 +47,15 @@ export function useRowReorder({ items, update, wrap }: { items: Sign[]; update: 
   /** the grip to focus after the next render (a moved row's grip, whose node React may have moved) */
   const [focusId, setFocusId] = useState<{ id: string; n: number } | null>(null);
 
-  const commit = useCallback((id: string, to: number, row: number) => {
+  /** `shown`: the screen already shows the new order (a keyboard drop), so only its Undo animates; `also`: renders with the change */
+  const commit = useCallback((id: string, to: number, row: number, opts: { shown?: boolean; also?: () => void } = {}) => {
     const from = itemsRef.current.findIndex((s) => s.id === id);
     if (from < 0 || from === to) return false;
     update((b) => {
       const at = b.items.findIndex((s) => s.id === id);
       return at < 0 || at === to ? b : { ...b, items: moveItem(b.items, at, to) };
-    }, { undo: "Moved row" });
+    }, { undo: "Moved row", animate: opts.shown ? "undo" : "now", also: () => { opts.also?.(); setFocusId({ id, n: Date.now() }); } });
     announce(reorderText.moved(row, to + 1));
-    setFocusId({ id, n: Date.now() });
     return true;
   }, [update, announce]);
 
@@ -59,6 +65,8 @@ export function useRowReorder({ items, update, wrap }: { items: Sign[]; update: 
   heldRef.current = held;
   const heldFrom = held ? items.findIndex((s) => s.id === held.id) : -1;
   const order = held && heldFrom >= 0 ? moveItem(items, heldFrom, Math.min(held.to, items.length - 1)) : items;
+  const orderRef = useRef(order);
+  orderRef.current = order;
 
   const grip = (id: string) => wrap.current?.querySelector<HTMLElement>(`[data-grip="${CSS.escape(id)}"]`) ?? null;
   // keep focus on the moving row's grip (React may move its node while the rows change order) and the row in view
@@ -82,6 +90,15 @@ export function useRowReorder({ items, update, wrap }: { items: Sign[]; update: 
 
   const drag = useRef<PointerDrag | null>(null);
 
+  /** a held row steps to `to`: the two rows that swap slide past each other */
+  const stepHeld = (h: { id: string; row: number; to: number }, to: number) => {
+    const next = { ...h, to };
+    const from = itemsRef.current.findIndex((s) => s.id === h.id);
+    const ids = rowsThatMove(orderRef.current.map((s) => s.id), moveItem(itemsRef.current, from, to).map((s) => s.id));
+    heldRef.current = next;
+    animateRows(ids, () => flushSync(() => setHeld(next)), () => setHeld(next));
+  };
+
   const onKeyDown = (e: React.KeyboardEvent<HTMLElement>, s: Sign, i: number) => {
     const n = itemsRef.current.length;
     const h = heldRef.current;
@@ -90,13 +107,13 @@ export function useRowReorder({ items, update, wrap }: { items: Sign[]; update: 
       const step = stepIndex(h.to, e.key, n);
       if (step !== null && plain) {
         e.preventDefault();
-        if (step !== h.to) { setHeld({ ...h, to: step }); announce(reorderText.position(h.row, step + 1, n)); }
+        if (step !== h.to) { stepHeld(h, step); announce(reorderText.position(h.row, step + 1, n)); }
         return;
       }
       if (e.key === " " || e.key === "Enter") {
         e.preventDefault();
         setHeld(null);
-        if (!commit(s.id, h.to, h.row)) announce(reorderText.cancelled());
+        if (!commit(s.id, h.to, h.row, { shown: true })) announce(reorderText.cancelled());
         return;
       }
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cancelHeld(); }
@@ -125,7 +142,6 @@ export function useRowReorder({ items, update, wrap }: { items: Sign[]; update: 
   };
 
   // ---- pointer
-  const [marker, setMarker] = useState<number | null>(null);
 
   /** the part of the window rows can be seen in: under the sticky header, above the sticky print bar */
   const bounds = () => {
@@ -134,17 +150,25 @@ export function useRowReorder({ items, update, wrap }: { items: Sign[]; update: 
     const bottom = bar && bar.height ? Math.min(window.innerHeight, bar.top) : window.innerHeight;
     return { top: Math.max(0, chrome), bottom };
   };
-  /** move the lifted row under the pointer and work out where it would land */
+  /** move the lifted row under the pointer, work out where it would land and open the gap there */
   const follow = (d: PointerDrag) => {
     const y = d.lastY + window.scrollY;
     if (d.row) d.row.style.transform = `translateY(${y - (d.y0 + d.scroll0)}px)`;
     const to = dropIndex(d.mids, d.from, y);
     if (to === d.to) return;
     d.to = to;
-    if (to === d.from) { setMarker(null); return; }
-    const others = d.mids.map((_, k) => k).filter((k) => k !== d.from);
-    const line = to < others.length ? d.tops[others[to]!]! : d.bottoms[others[others.length - 1]!]!;
-    setMarker(line - d.wrapTop);
+    d.rows.forEach((r, k) => {
+      const s = shiftFor(k, d.from, to, d.height);
+      if (k === d.from || s === d.shifts[k]) return;
+      d.shifts[k] = s;
+      r.style.transform = s ? `translateY(${s}px)` : "";
+    });
+  };
+  /** put every row back where the layout has it (no transforms, no drag look) */
+  const settle = (d: PointerDrag) => {
+    wrap.current?.removeAttribute("data-reordering");
+    for (const r of d.rows) r.style.transform = "";
+    d.row?.removeAttribute("data-dragging");
   };
   const tick = (now: number) => {
     const d = drag.current;
@@ -166,14 +190,12 @@ export function useRowReorder({ items, update, wrap }: { items: Sign[]; update: 
     drag.current = null;
     cancelAnimationFrame(d.raf);
     if (d.esc) window.removeEventListener("keydown", d.esc, true);
-    if (d.row) { d.row.style.transform = ""; d.row.removeAttribute("data-dragging"); }
-    setMarker(null);
     if (!d.started) return;
-    if (keep && d.to !== d.from) commit(d.id, d.to, d.from + 1);
-    else {
-      if (!keep) announce(reorderText.cancelled());
-      setFocusId({ id: d.id, n: Date.now() });
-    }
+    // dropped somewhere new: the rows settle inside the move's transition (they slide from where they are shown)
+    if (keep && d.to !== d.from && commit(d.id, d.to, d.from + 1, { also: () => settle(d) })) return;
+    settle(d);
+    if (!keep) announce(reorderText.cancelled());
+    setFocusId({ id: d.id, n: Date.now() });
   };
 
   const onPointerDown = (e: React.PointerEvent<HTMLElement>, s: Sign, i: number) => {
@@ -182,7 +204,7 @@ export function useRowReorder({ items, update, wrap }: { items: Sign[]; update: 
     e.currentTarget.setPointerCapture(e.pointerId);
     drag.current = {
       id: s.id, from: i, pointerId: e.pointerId, x0: e.clientX, y0: e.clientY, scroll0: window.scrollY, started: false,
-      row: null, mids: [], tops: [], bottoms: [], wrapTop: 0, lastY: e.clientY, to: i, raf: 0, at: 0, esc: null,
+      row: null, rows: [], mids: [], height: 0, shifts: [], lastY: e.clientY, to: i, raf: 0, at: 0, esc: null,
     };
   };
   const onPointerMove = (e: React.PointerEvent<HTMLElement>) => {
@@ -191,16 +213,16 @@ export function useRowReorder({ items, update, wrap }: { items: Sign[]; update: 
     d.lastY = e.clientY;
     if (!d.started) {
       if (!passedThreshold(e.clientX - d.x0, e.clientY - d.y0)) return;
-      // layout positions, measured once: only the lifted row moves (by transform) until release
-      const rows = [...(wrap.current?.querySelectorAll<HTMLElement>("tbody > tr[data-row-id]") ?? [])];
+      // layout positions, measured once: rows only move by transform until release
+      d.rows = [...(wrap.current?.querySelectorAll<HTMLElement>("tbody > tr[data-row-id]") ?? [])];
       const sy = window.scrollY;
-      const rects = rows.map((r) => r.getBoundingClientRect());
-      d.tops = rects.map((r) => r.top + sy);
-      d.bottoms = rects.map((r) => r.bottom + sy);
+      const rects = d.rows.map((r) => r.getBoundingClientRect());
       d.mids = rects.map((r) => r.top + sy + r.height / 2);
-      d.wrapTop = (wrap.current?.getBoundingClientRect().top ?? 0) + sy;
-      d.row = rows[d.from] ?? null;
+      d.shifts = rects.map(() => 0);
+      d.row = d.rows[d.from] ?? null;
+      d.height = rects[d.from]?.height ?? 0;
       d.row?.setAttribute("data-dragging", "");
+      wrap.current?.setAttribute("data-reordering", "");
       d.started = true;
       d.esc = (ev) => { if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); end(false); } };
       window.addEventListener("keydown", d.esc, true);
@@ -229,5 +251,5 @@ export function useRowReorder({ items, update, wrap }: { items: Sign[]; update: 
     onPointerMove, onPointerUp, onPointerCancel, onLostPointerCapture: onPointerCancel,
   });
 
-  return { order, held, status, marker, gripProps };
+  return { order, held, status, gripProps };
 }

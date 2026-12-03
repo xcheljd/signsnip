@@ -28,6 +28,19 @@ export function dropIndex(mids: number[], from: number, y: number): number {
   return to;
 }
 
+/**
+ * While a row is dragged from `from` toward `to`, how far (px) the row at layout index `k` moves
+ * aside so the gap is where the dragged row will land: the rows it passes move by its `height`, up
+ * when it goes down, down when it goes up. The others stay (0); the dragged row itself follows the
+ * pointer instead (0 here).
+ */
+export function shiftFor(k: number, from: number, to: number, height: number): number {
+  if (k === from) return 0;
+  if (from < to && k > from && k <= to) return -height;
+  if (to < from && k >= to && k < from) return height;
+  return 0;
+}
+
 /** A keyboard step: ArrowUp / ArrowDown move one place, held at either end. null: not a move key. */
 export function stepIndex(at: number, key: string, length: number): number | null {
   if (key === "ArrowUp") return Math.max(0, at - 1);

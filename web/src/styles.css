@@ -191,6 +191,24 @@
   input[type="color"] { width: 2.75rem; height: 2.75rem; }
 }
 
+/* Batch rows sliding into place (web/src/viewTransition.ts names the rows that move, only while they move).
+   View Transition pseudo-elements can't be styled from a component, so they live here. The page itself is not
+   captured and clicks go through the transition layer: the rest of the page stays live while rows move. */
+:root { view-transition-name: none; }
+::view-transition { pointer-events: none; }
+::view-transition-group(*) { animation-duration: 200ms; animation-timing-function: cubic-bezier(0.2, 0, 0, 1); }
+::view-transition-old(*), ::view-transition-new(*) { animation-duration: 200ms; }
+/* a row that comes in drops into place; one that goes fades out */
+::view-transition-new(.batch-row):only-child { animation: 200ms ease-out both vt-row-in; }
+::view-transition-old(.batch-row):only-child { animation: 150ms ease-in both vt-row-out; }
+/* the sticky bars and the toasts stay above rows sliding past them */
+::view-transition-group(vt-app-chrome), ::view-transition-group(vt-print-bar), ::view-transition-group(vt-bulk-bar), ::view-transition-group(vt-toasts) { z-index: 1; animation: none; }
+@keyframes vt-row-in { from { opacity: 0; translate: 0 -0.5rem; } }
+@keyframes vt-row-out { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+}
+
 /* Teal (accent) means "this one is selected" (a chosen option, the open template).
    On/off switches like Snap or Boxes get a neutral pressed look instead. */
 .group\/toggle[aria-pressed="true"]:not([data-slot="toggle-group-item"]) {

@@ -215,7 +215,8 @@ function SignoApp() {
       setReturnTo({ id: editing, flash: true, n: Date.now() });
       if (row >= 0) showRowPage(row);
     } else {
-      if (update((b) => ({ ...b, items: [...b.items, { ...draft, id: uid() }] }), { undo: `Added as row ${batch.items.length + 1}` }) !== false) showRowPage(batch.items.length);
+      // the new row slides in when it is on screen (its Undo slides it out); Update stays put: the page scrolls back to that row instead
+      if (update((b) => ({ ...b, items: [...b.items, { ...draft, id: uid() }] }), { undo: `Added as row ${batch.items.length + 1}`, animate: "now" }) !== false) showRowPage(batch.items.length);
     }
   };
   /** `fromSheet`: picked on the sheet itself, which already shows that sign's page (a row can run onto the next page) */

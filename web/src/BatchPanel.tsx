@@ -39,7 +39,7 @@ import { byAttr, focusEl, focusInside, focusWhen } from "./focusRecovery";
 import { GRIP_HELP, gripLabel, moveItem } from "./rowReorder";
 import { useRowReorder } from "./useRowReorder";
 
-type Update = (fn: (b: Batch) => Batch, opts?: { undo?: string; coalesce?: string; onUndo?: (focused: boolean) => void }) => boolean | void;
+type Update = (fn: (b: Batch) => Batch, opts?: { undo?: string; coalesce?: string; onUndo?: (focused: boolean) => void; animate?: "now" | "undo"; also?: () => void }) => boolean | void;
 const uid = () => crypto.randomUUID();
 
 export { moveItem };
@@ -104,7 +104,7 @@ export function BatchPanel({
   const removeRows = (ids: string[], label: string, from: Element | null, control: (row: HTMLElement) => HTMLElement | null) => {
     const order = items.map((s) => s.id);
     const anchor = firstRemoved(order, ids);
-    update((b) => ({ ...b, items: b.items.filter((s) => !ids.includes(s.id)) }), { undo: label, onUndo: anchor ? focusRestored(anchor) : undefined });
+    update((b) => ({ ...b, items: b.items.filter((s) => !ids.includes(s.id)) }), { undo: label, onUndo: anchor ? focusRestored(anchor) : undefined, animate: "now" });
     if (!from || !anchor) return;
     const next = focusAfterRemoval(order, ids, anchor);
     focusWhen(() => ids.every((id) => !rowEl(id)), () => { const r = next ? rowEl(next) : null; return (r && control(r)) ?? batchHeading(); }, from);
@@ -230,10 +230,6 @@ export function BatchPanel({
                 buttons are 44 px), the brand gets 47% of what is left and the sign text the rest (the split
                 ordinary names got before). 100cqw = this wrapper's width, i.e. the table's. */}
             <div ref={tableWrap} className="relative @container">
-            {/* where a dragged row will land: a line in the gap (the rows themselves don't move until it is dropped) */}
-            {reorder.marker !== null && (
-              <div aria-hidden data-slot="drop-marker" className="pointer-events-none absolute inset-x-0 z-20 h-0.5 -translate-y-1/2 rounded-full bg-primary" style={{ top: reorder.marker }} />
-            )}
             <span id={helpId} hidden>{GRIP_HELP}</span>
             <Table className="md:table-fixed max-md:block max-md:[&_tbody]:block max-md:[&_thead]:hidden">
               <TableHeader>
@@ -264,8 +260,12 @@ export function BatchPanel({
                     data-state={s.id === editingId || selected.has(s.id) ? "selected" : undefined}
                     // scroll margins: a row brought into view (keyboard move) clears the sticky header and bulk bar, and the print bar
                     className={cn("scroll-mt-[calc(var(--chrome,0px)+4rem)] scroll-mb-20 outline-none max-md:grid max-md:grid-cols-[auto_minmax(0,1fr)_auto] max-md:items-center max-md:gap-x-2 max-md:gap-y-2 max-md:px-1 max-md:py-3",
-                      // lifted by a pointer: the real row follows it (transform), above the others, so the cells keep their columns
+                      // lifted by a pointer: the real row follows it (transform), above the others, so the cells keep their columns;
+                      // the rows it passes move aside (transform), gliding unless the system asks for reduced motion
                       "data-dragging:relative data-dragging:z-10 data-dragging:bg-card data-dragging:shadow-lg",
+                      "motion-safe:in-data-reordering:not-data-dragging:transition-transform motion-safe:in-data-reordering:not-data-dragging:duration-150",
+                      // rows that slide into place after a move, an add or a remove share one look (styles.css)
+                      "[view-transition-class:batch-row]",
                       // held with the keyboard: ringed until it is dropped
                       "data-held:ring-2 data-held:ring-primary data-held:ring-inset",
                       // just updated: a primary tint and ring (not teal: teal means selected)

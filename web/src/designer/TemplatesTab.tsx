@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { count } from "../../../src/core/words";
 import {
   CopyIcon, DownloadIcon, FilePlus2Icon, GridIcon, ImageIcon, PlusIcon, Redo2Icon, RotateCcwIcon, SaveIcon,
@@ -38,12 +38,14 @@ import {
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { cn } from "@/lib/utils";
-import { controlHasKey, describeTarget, destructiveAllowed } from "./keys";
+import { arrowsMoveFocus, controlHasKey, describeTarget, destructiveAllowed } from "./keys";
 import { canvasFit } from "./canvasFit";
 import { useMedia } from "./useMedia";
 import { focusAfterRemoval } from "../focusNext";
 import { byAttr, focusInside, focusWhen } from "../focusRecovery";
 import { LABEL_TEXT } from "../inputHints";
+import { useRoving } from "../useRoving";
+import { DesignToolbar, ToolbarButton } from "./DesignToolbar";
 
 /** key-order-independent fingerprint (server JSON and local objects list keys in different orders) */
 const canon = (v: unknown): unknown =>
@@ -76,6 +78,15 @@ function IconTip({ label, children, ...p }: { label: string } & React.ComponentP
   return (
     <Tooltip>
       <TooltipTrigger render={<Button type="button" variant="ghost" size="icon-sm" aria-label={label} {...p} />}>{children}</TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+/** IconTip inside the design toolbar: an item of its roving focus (disabled, it stays reachable by the arrows) */
+function ToolTip({ label, children, disabled, ...p }: { label: string } & React.ComponentProps<typeof Button>) {
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<ToolbarButton disabled={disabled} render={<Button type="button" variant="ghost" size="icon-sm" aria-label={label} focusableWhenDisabled {...p} />} />}>{children}</TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
     </Tooltip>
   );
@@ -169,6 +180,15 @@ export function TemplatesTab({
     past.current = []; future.current = []; bump((n) => n + 1);
   };
   const requestOpen = (id: string) => { if (id === currentId) return; if (dirty) setPending(id); else open(id); };
+  // the template list's one Tab stop: the open template, or the one focused since it opened
+  const templateList = useRoving({
+    ids: templates.map((t) => t.id), preferred: currentId, orientation: "vertical", wrap: false,
+    labels: (id) => (id === currentId ? draftRef.current?.name : templates.find((t) => t.id === id)?.name) || "Untitled",
+    onActivate: requestOpen,
+  });
+  const resetList = templateList.reset;
+  const listId = useId();
+  useEffect(() => { resetList(); }, [currentId, resetList]);
   // "See it in the designer" from Make signs: open that row's template and show the row on the canvas
   useEffect(() => {
     if (!focus) return;
@@ -291,7 +311,7 @@ export function TemplatesTab({
       if (e.key === "Escape") { setSelected(null); return; }
       const step = e.shiftKey ? 1 : 0.1;
       const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
-      if (d) {
+      if (d && !arrowsMoveFocus(t)) {
         e.preventDefault();
         const o = draftRef.current?.objects.find((x) => x.id === selected);
         if (o) setObj(selected, { x: Math.round((o.x + d[0]!) * 100) / 100, y: Math.round((o.y + d[1]!) * 100) / 100 }, `nudge:${selected}`);
@@ -379,21 +399,25 @@ export function TemplatesTab({
       {wide && (
         <Card className="sticky top-[calc(var(--chrome)+0.75rem)] max-h-[calc(100svh-var(--chrome)-1.5rem)]">
           <CardHeader>
-            <CardTitle>Templates</CardTitle>
+            <CardTitle id="template-list-title">Templates</CardTitle>
             <CardDescription>The layout every sign is printed with.</CardDescription>
           </CardHeader>
-          <CardContent ref={listRef} className="flex min-h-0 flex-col gap-1 overflow-y-auto py-0.5">
-            {templates.map((t) => (
-              // border-0 and p-2: the row keeps the box the plain button had (Item's transparent border would add 2 px per row)
-              <Item key={t.id} render={<button type="button" />} onClick={() => requestOpen(t.id)} data-template={t.id} title={nameOf(t)}
-                className={cn("shrink-0 gap-3 border-0 p-2 text-left hover:bg-muted", t.id === currentId && "bg-accent text-accent-foreground hover:bg-accent")}>
+          {/* a list with one Tab stop (on the open template until another is focused): Up / Down / Home / End move,
+              typing a name's first letters jumps to it, Enter or Space opens it (asking first about unsaved edits) */}
+          <CardContent ref={listRef} role="listbox" aria-labelledby="template-list-title" aria-orientation="vertical" {...templateList.groupProps}
+            className="flex min-h-0 flex-col gap-1 overflow-y-auto py-0.5">
+            {templates.map((t, k) => (
+              // border-0 and p-2: the row keeps the box the plain button had (Item's transparent border would add 2 px per row).
+              // Named by the template's name; the kind line is its description.
+              <Item key={t.id} role="option" aria-selected={t.id === currentId} aria-labelledby={`${listId}-${k}-name`} aria-describedby={`${listId}-${k}-kind`} {...templateList.itemProps(t.id)} onClick={() => requestOpen(t.id)} data-template={t.id} title={nameOf(t)}
+                className={cn("shrink-0 cursor-default gap-3 border-0 p-2 text-left hover:bg-muted", t.id === currentId && "bg-accent text-accent-foreground hover:bg-accent")}>
                 {/* the thumbnail stays centred beside the name (ItemMedia otherwise drops 2 px and to the top beside a description) */}
                 <ItemMedia className="group-has-data-[slot=item-description]/item:translate-y-0 group-has-data-[slot=item-description]/item:self-center">
                   {fontsReady ? <TemplateThumb template={t.id === currentId ? draft : t} sign={sampleSign(t, brand, false)} logo={logoSource(brand)} width={38} /> : <Skeleton className="h-14 w-[38px]" />}
                 </ItemMedia>
                 <ItemContent className="min-w-0 gap-0">
-                  <ItemTitle data-template-name className="line-clamp-2 w-full leading-5 break-words">{nameOf(t)}</ItemTitle>
-                  <ItemDescription className={cn("text-xs leading-4", t.id === currentId && "text-accent-foreground")}>{kindLine(t)}</ItemDescription>
+                  <ItemTitle id={`${listId}-${k}-name`} data-template-name className="line-clamp-2 w-full leading-5 break-words">{nameOf(t)}</ItemTitle>
+                  <ItemDescription id={`${listId}-${k}-kind`} className={cn("text-xs leading-4", t.id === currentId && "text-accent-foreground")}>{kindLine(t)}</ItemDescription>
                 </ItemContent>
                 {t.id === currentId && dirty && <ItemActions><span className="size-2 shrink-0 rounded-full bg-primary" aria-label="unsaved changes" /></ItemActions>}
               </Item>
@@ -455,10 +479,12 @@ export function TemplatesTab({
         </CardHeader>
           {/* one row from 1024 px: when the toolbar is short of room (under 40rem; 42rem on touch, where buttons are
               44 px), Snap and Boxes show only their icons (their names stay for screen readers and in a tooltip) */}
+          {/* one Tab stop (Base UI Toolbar): Left / Right / Home / End move between the controls; Design / Print
+              preview are part of the same order. Disabled Undo / Redo / Add logo stay reachable and say why. */}
           <div data-designer-toolbar className="@container/tb px-(--card-spacing)">
-          <div className="flex flex-wrap items-center gap-1">
+          <DesignToolbar label="Design tools" className="flex flex-wrap items-center gap-1">
             <DropdownMenu>
-              <DropdownMenuTrigger render={<Button type="button" size="sm" variant="outline" />}><TypeIcon data-icon="inline-start" />Add text</DropdownMenuTrigger>
+              <ToolbarButton render={<DropdownMenuTrigger render={<Button type="button" size="sm" variant="outline" />} />}><TypeIcon data-icon="inline-start" />Add text</ToolbarButton>
               <DropdownMenuContent align="start">
                 <DropdownMenuGroup>
                   <DropdownMenuLabel>What should it show?</DropdownMenuLabel>
@@ -470,31 +496,32 @@ export function TemplatesTab({
                 </DropdownMenuGroup>
               </DropdownMenuContent>
             </DropdownMenu>
+            {/* disabled (a logo box exists) it stays focusable, so the tooltip saying why still shows */}
             <Tooltip>
-              <TooltipTrigger render={<span />}>
-                <Button type="button" size="sm" variant="outline" disabled={draft.objects.some((o) => o.type === "logo")} onClick={addLogo}><ImageIcon data-icon="inline-start" />Add logo</Button>
+              <TooltipTrigger render={<ToolbarButton disabled={draft.objects.some((o) => o.type === "logo")} render={<Button type="button" size="sm" variant="outline" focusableWhenDisabled className="data-disabled:opacity-50" onClick={addLogo} />} />}>
+                <ImageIcon data-icon="inline-start" />Add logo
               </TooltipTrigger>
               <TooltipContent>{draft.objects.some((o) => o.type === "logo") ? "This template already has a logo box. Select it to move or resize it." : "Add a box for the brand's logo"}</TooltipContent>
             </Tooltip>
-            <IconTip label="Undo (Ctrl+Z)" className="ml-1" disabled={!past.current.length} onClick={undo}><Undo2Icon /></IconTip>
-            <IconTip label="Redo (Ctrl+Shift+Z)" disabled={!future.current.length} onClick={redo}><Redo2Icon /></IconTip>
+            <ToolTip label="Undo (Ctrl+Z)" className="ml-1 data-disabled:opacity-50" disabled={!past.current.length} onClick={undo}><Undo2Icon /></ToolTip>
+            <ToolTip label="Redo (Ctrl+Shift+Z)" className="data-disabled:opacity-50" disabled={!future.current.length} onClick={redo}><Redo2Icon /></ToolTip>
             <Tooltip>
-              <TooltipTrigger render={<Toggle size="sm" variant="outline" className="ml-1" pressed={snap} onPressedChange={setSnap} aria-label="Snap" />}>
+              <TooltipTrigger render={<ToolbarButton render={<Toggle size="sm" variant="outline" className="ml-1" pressed={snap} onPressedChange={setSnap} aria-label="Snap" />} />}>
                 <GridIcon /><span className="@max-[40rem]/tb:sr-only pointer-coarse:@max-[42rem]/tb:sr-only">Snap</span>
               </TooltipTrigger>
               <TooltipContent>Snap to 0.5 mm, the centre and other objects. Hold Alt to drag freely.</TooltipContent>
             </Tooltip>
             <Tooltip>
-              <TooltipTrigger render={<Toggle size="sm" variant="outline" pressed={showBoxes} onPressedChange={setShowBoxes} aria-label="Show boxes" />}>
+              <TooltipTrigger render={<ToolbarButton render={<Toggle size="sm" variant="outline" pressed={showBoxes} onPressedChange={setShowBoxes} aria-label="Show boxes" />} />}>
                 <SquareDashedIcon /><span className="@max-[40rem]/tb:sr-only pointer-coarse:@max-[42rem]/tb:sr-only">Boxes</span>
               </TooltipTrigger>
               <TooltipContent>Show boxes</TooltipContent>
             </Tooltip>
-            <ToggleGroup variant="outline" size="sm" spacing={0} className="ml-auto" value={[view]} onValueChange={(v) => v[0] && setView(v[0] as "design" | "print")}>
+            <ToggleGroup variant="outline" size="sm" spacing={0} className="ml-auto" aria-label="View" value={[view]} onValueChange={(v) => v[0] && setView(v[0] as "design" | "print")}>
               <ToggleGroupItem value="design">Design</ToggleGroupItem>
               <ToggleGroupItem value="print"><ScanEyeIcon />Print preview</ToggleGroupItem>
             </ToggleGroup>
-          </div>
+          </DesignToolbar>
           </div>
         </div>
 

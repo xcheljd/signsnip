@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { controlHasKey, destructiveAllowed, type KeyTarget } from "../web/src/designer/keys";
+import { arrowsMoveFocus, controlHasKey, destructiveAllowed, type KeyTarget } from "../web/src/designer/keys";
 
 const at = (p: Partial<KeyTarget>): KeyTarget => ({ tag: "DIV", role: null, editable: false, inOverlay: false, overlayOpen: false, ...p });
 
@@ -28,9 +28,15 @@ describe("designer shortcuts only when the canvas is in use", () => {
     expect(controlHasKey(at({ tag: "BODY", overlayOpen: true }))).toBe(true);
     expect(destructiveAllowed(at({ tag: "BODY", overlayOpen: true }))).toBe(false);
   });
-  it("a focused toolbar button still nudges, but never deletes", () => {
+  it("a focused button on its own still nudges, but never deletes", () => {
     expect(controlHasKey(at({ tag: "BUTTON" }))).toBe(false);
+    expect(arrowsMoveFocus(at({ tag: "BUTTON" }))).toBe(false);
     expect(destructiveAllowed(at({ tag: "BUTTON" }))).toBe(false);
     expect(destructiveAllowed(at({ tag: "A" }))).toBe(false);
+  });
+  it("in a toolbar or list the arrows move focus there and don't nudge", () => {
+    expect(arrowsMoveFocus(at({ tag: "BUTTON", inGroup: true }))).toBe(true);
+    expect(arrowsMoveFocus(at({ tag: "DIV", role: "option", inGroup: true }))).toBe(true);
+    expect(arrowsMoveFocus(at({ tag: "SVG" }))).toBe(false);
   });
 });
