@@ -9,7 +9,7 @@
 - pnpm 11 age gate: after any `pnpm add`, check pnpm-workspace.yaml; never bypass minimumReleaseAge.
 - Ports: API 7047, Vite dev 7048.
 - UI = shadcn/ui (style base-nova, Base UI primitives: use `render=` not `asChild`; ToggleGroup value is an array; Select needs `items`). Components live in web/src/components/ui; add more with `pnpm dlx shadcn@latest add <name>`. components.json + vite.config.ts are at the repo root (Vite `root` is web/) so the shadcn CLI detects the framework. Registry output imports `cn` from the "cn" package; this repo rewrites it to `@/lib/utils`, so re-check after any `add`.
-- Theme tokens (warm paper + orange primary) are in web/src/styles.css; no hand-written component CSS.
+- Theme tokens are in web/src/styles.css (see Theme below); no hand-written component CSS. `bg-paper` is the always-white paper under signs and logos.
 - Sheet geometry (`src/core/geometry.ts`) is shared by pdf.ts and the web overlay (SheetView); change cell math in one place only.
 - Undo lives in web/src/useBatch.ts (snapshot stack). Toast "Undo" only undoes its own change (checks the top entry id).
 - Logo scale is capped by `maxLogoScale(aspect)` (layout.ts); the slider max uses it, so the control never silently does nothing.
@@ -55,3 +55,9 @@
 - Presets show two rows with "Show all N presets" (`web/src/PresetChips.tsx`, `chipRows.ts`). Print settings collapse to a summary line (`printSummary.ts`, localStorage `signsnip.printSettingsOpen`). From 3 pages the sheet preview shows one page with Previous/Next (`sheetPager.ts`, `signsnip.sheetAllPages`); moving a sign across pages needs "Show all pages".
 - Designer: canvas and inspector sit side by side from 768 px; the canvas is sized from width and height (`web/src/designer/canvasFit.ts`, keeps 47:70) and `[data-app-chrome]` marks the sticky header it measures; below 1280 px the template list is a dropdown; touch handles are 13 px with a 44 px hit area.
 - Words: "Remove" takes a row out of the batch, "Delete" destroys a stored thing, "Clear" only empties the batch; "Back up", "Restore backup", "Print check page". No user-facing text mentions a command line.
+- Batch card lives in web/src/batch/ (BatchRow, BatchTable, BulkBar, SavedBatches, WarningsPanel, PrintSettings, PageMeter...); BatchPanel.tsx only composes them. Rows are memoised: keep `rowApi`/`gripProps` stable and pass handlers through `useStableHandlers`, or editing one row re-renders all of them.
+- Make signs stays mounted when you switch tabs (for speed); code on that tab must not assume a fresh mount.
+- PDF speed: `src/core/font-cache.ts` (each font parsed and each string laid out once) and `src/core/deflate-cache.ts` (identical streams of 2 KB+ compressed once, 24 MB cap) are module-level caches used by pdf.ts. Output bytes are unchanged; a print test checks it.
+- Keyboard/touch: batch row reorder is pointer events + keyboard (`web/src/useRowReorder.ts`, announcements in one live region); toolbars and lists use one Tab stop with arrows (`web/src/useRoving.ts`; designer toolbar = Base UI Toolbar); focus after a removal goes through `web/src/focusNext.ts`; Enter handlers on inputs use `web/src/enterKey.ts` (ignores IME composition); input hints in `web/src/inputHints.ts`.
+- Motion: row moves/adds/removes use a short View Transition (`web/src/viewTransition.ts`), never while typing, never with reduced motion.
+- Browser e2e: `pnpm e2e` (tests/e2e/, README there); not part of `pnpm test` or CI.
