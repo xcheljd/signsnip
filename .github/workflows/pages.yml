@@ -28,7 +28,20 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+      # pdftoppm for the print tests. The runner's package mirror sometimes hangs: give each apt
+      # command 2 minutes, retry the pair up to 3 times, and cap the whole step at 5 minutes.
+      - name: Install poppler-utils
+        timeout-minutes: 5
+        run: |
+          for attempt in 1 2 3; do
+            if sudo timeout 120 apt-get -o Acquire::Retries=3 update -qq &&
+               sudo timeout 120 apt-get -o Acquire::Retries=3 install -y -qq poppler-utils; then
+              exit 0
+            fi
+            echo "apt-get attempt $attempt failed; retrying in 10 s"
+            sleep 10
+          done
+          exit 1
       - run: pnpm test
       - run: pnpm build:static
       - uses: actions/upload-pages-artifact@v3
