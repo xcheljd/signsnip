@@ -61,4 +61,4 @@
 - PDF speed: `src/core/font-cache.ts` (each font parsed and each string laid out once) and `src/core/deflate-cache.ts` (identical streams of 2 KB+ compressed once, 24 MB cap) are module-level caches used by pdf.ts. Output bytes are unchanged; a print test checks it.
 - Keyboard/touch: batch row reorder is pointer events + keyboard (`web/src/useRowReorder.ts`, announcements in one live region); toolbars and lists use one Tab stop with arrows (`web/src/useRoving.ts`; designer toolbar = Base UI Toolbar); focus after a removal goes through `web/src/focusNext.ts`; Enter handlers on inputs use `web/src/enterKey.ts` (ignores IME composition); input hints in `web/src/inputHints.ts`.
 - Motion: row moves/adds/removes use a short View Transition (`web/src/viewTransition.ts`), never while typing, never with reduced motion.
-- Browser e2e: `pnpm e2e` (tests/e2e/, README there); not part of `pnpm test` or CI.
+- Browser e2e: `pnpm e2e` (tests/e2e/, README there); not part of `pnpm test`, but every deploy waits for it (pages.yml, job "browser tests").

@@ -4,7 +4,8 @@ A small Playwright suite that drives the real app in headless Chromium: the loca
 free port with a temporary `SIGNSNIP_DATA`) and the hosted build (`web/dist-static` served by
 `python3 -m http.server`). It uses the fake sample brands only and never touches the repo's `data/` folder.
 
-It is **not** part of `pnpm test` or CI (they have no browser). Run it by hand after UI work.
+It is not part of `pnpm test`. The deploy workflow runs it on every push to `main` (job "browser tests", local and
+hosted side by side) and deploys only when it passes. Run it by hand after UI work, before pushing.
 
 ## Setup (once, outside the repo)
 
@@ -12,7 +13,7 @@ Playwright is not a dependency of this repo. Install it in its own folder and fe
 
 ```sh
 mkdir -p ~/.local/share/signsnip-pw && cd ~/.local/share/signsnip-pw
-npm init -y && npm install playwright@1 axe-core@4
+npm init -y && npm install playwright@1.64.1 axe-core@4.11.4   # the versions the workflow uses
 npx playwright install --only-shell chromium
 ```
 
@@ -25,6 +26,7 @@ You also need `pdftoppm`, `pdfinfo` and `pdftotext` (poppler-utils) and `python3
 | `SIGNSNIP_E2E_TARGETS` | `local,hosted` | run on the local app, the hosted build, or both |
 | `SIGNSNIP_E2E_URL` | (none) | test a deployed hosted copy instead of the local build (hosted checks only), e.g. the live site |
 | `SIGNSNIP_E2E_SHOTS` | (none) | a folder: the smoke script saves a screenshot of every tab and size there |
+| `SIGNSNIP_E2E_RETRY` | (none) | `1` (the workflow): a script that fails runs once more; the summary marks it |
 | `SIGNSNIP_E2E_UPDATE` | (none) | `1`: the print script rewrites its reference from the local app |
 
 ## Run

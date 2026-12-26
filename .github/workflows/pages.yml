@@ -48,8 +48,57 @@ jobs:
         with:
           path: web/dist-static
 
+  # The real app in headless Chromium (tests/e2e), local and hosted builds side by side. Nothing is
+  # deployed unless both pass. Playwright and axe-core stay outside the repo's dependencies, at the
+  # versions the suite was last run with; change them here and in tests/e2e/README.md together.
+  browser:
+    name: browser tests (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [local, hosted]
+    env:
+      PW_DIR: ${{ github.workspace }}/../signsnip-pw
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Install Playwright and axe-core
+        run: |
+          mkdir -p "$PW_DIR"
+          npm install --prefix "$PW_DIR" --no-audit --no-fund --save-exact playwright@1.64.1 axe-core@4.11.4
+      # same guard against a hanging package mirror as above
+      - name: Install Chromium and poppler-utils
+        timeout-minutes: 10
+        run: |
+          pw="$PW_DIR/node_modules/.bin/playwright"
+          for attempt in 1 2 3; do
+            if timeout 180 "$pw" install-deps chromium &&
+               sudo timeout 120 apt-get -o Acquire::Retries=3 install -y -qq poppler-utils &&
+               timeout 180 "$pw" install --only-shell chromium; then
+              exit 0
+            fi
+            echo "install attempt $attempt failed; retrying in 10 s"
+            sleep 10
+          done
+          exit 1
+      - name: Browser tests
+        run: pnpm e2e
+        env:
+          SIGNSNIP_PW: ${{ env.PW_DIR }}/node_modules/playwright/index.mjs
+          SIGNSNIP_E2E_TARGETS: ${{ matrix.target }}
+          SIGNSNIP_E2E_RETRY: "1"
+
   deploy:
-    needs: build
+    needs: [build, browser]
     runs-on: ubuntu-latest
     environment:
       name: github-pages
