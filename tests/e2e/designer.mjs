@@ -3,6 +3,7 @@
 // and Save template reaching storage. Local app and hosted build.
 import { newPage, openApp, openTab, playwright, run, serveStatic, size, startLocal, storedState, targets } from "./lib.mjs";
 
+const toolbar0 = (page) => page.getByRole("toolbar", { name: "Design tools" });
 const CANVAS = "svg[role=application]";
 const num = (v) => Number(Number(v).toFixed(2));
 
@@ -42,6 +43,17 @@ await run("designer", async (t, cleanup) => {
       await page.locator(CANVAS).waitFor();
       const tag = `${kind} 1280`;
       const templateId = await page.locator("[data-template][aria-selected=true]").getAttribute("data-template");
+
+      // ---- fixed text the sign font can't print is said while it is typed
+      await toolbar0(page).getByRole("button", { name: "Add text" }).click();
+      await page.getByRole("menuitem", { name: /^Fixed text/ }).click();
+      const box = page.locator("[data-object-inspector]").getByRole("textbox").first();
+      await box.fill("STAR ★");
+      const note = page.getByRole("button", { name: /the sign font has no “★”/ });
+      t.ok(`${tag}: warns about fixed text that can't print`, await note.waitFor().then(() => true, () => false), await note.innerText().catch(() => ""));
+      await box.fill("STAR Š");
+      t.ok(`${tag}: the warning goes when the text is fixed`, await note.waitFor({ state: "detached" }).then(() => true, () => false));
+      await page.getByRole("button", { name: "Discard changes" }).click();
 
       // ---- toolbar: one Tab stop, arrows / Home / End move, Tab leaves
       const toolbar = page.getByRole("toolbar", { name: "Design tools" });

@@ -13,6 +13,8 @@ export interface Repo {
   getJson(key: string): unknown;
   setJson(key: string, value: unknown): void;
   getBlob(key: string): Uint8Array | null;
+  /** is there a blob under this key? (without reading it) */
+  hasBlob(key: string): boolean;
   setBlob(key: string, bytes: Uint8Array): void;
   /** delete a JSON value or blob (no error if missing) */
   remove(key: string): void;
@@ -49,6 +51,7 @@ export class MemoryRepo implements Repo {
   getJson(key: string) { const v = this.json.get(key); return v === undefined ? undefined : structuredClone(v); }
   setJson(key: string, value: unknown) { this.json.set(key, structuredClone(value)); this.touch(key); }
   getBlob(key: string) { return this.blobs.get(key) ?? null; }
+  hasBlob(key: string) { return this.blobs.has(key); }
   setBlob(key: string, bytes: Uint8Array) { this.blobs.set(key, bytes); this.touch(key); }
   remove(key: string) { this.json.delete(key); this.blobs.delete(key); this.touch(key); }
   list(prefix: string) {

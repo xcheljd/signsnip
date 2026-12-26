@@ -5,7 +5,7 @@ import {
   ScanEyeIcon, SquareDashedIcon, Trash2Icon, TriangleAlertIcon, TypeIcon, Undo2Icon, UploadIcon,
 } from "lucide-react";
 import { toast } from "sonner";
-import { DEFAULT_TEMPLATES, FIELD_LABELS, describeOverflow, fitSign, isBuiltin, newObjectId, overflowDetails, resolveTemplate, templateIssues } from "../../../src/core/template";
+import { DEFAULT_TEMPLATES, FIELD_LABELS, describeOverflow, fitSign, fixedTexts, isBuiltin, letterIssues, newObjectId, overflowDetails, resolveTemplate, templateIssues } from "../../../src/core/template";
 import { fitLogo } from "../../../src/core/layout";
 import { DEFAULT_RULES, TEXT_FIELDS, type Rules, type Sign, type Template, type TemplateObject, type TextField } from "../../../src/core/types";
 import * as api from "../api";
@@ -370,7 +370,19 @@ export function TemplatesTab({
   const row = previewRow !== null && items[previewRow] && resolveTemplate(items[previewRow]!, templates).id === draft?.id ? items[previewRow]! : null;
   const sample = useMemo(() => (draft ? (row ? { ...row, id: "sample", templateId: draft.id, kind: draft.kind } : sampleSign(draft, brand, long)) : null), [draft, brand, long, row]);
   const logoFor = (b: api.BrandWithLogo | undefined) => (b?.logo ? { aspect: b.logo.aspect, scale: b.logoScale ?? 1 } : null);
-  const issues = useMemo(() => (draft && sample && fontsReady ? templateIssues(draft, { sign: sample, measure: browserMeasure, rules, templates, logo: logoFor(brand) }) : []), [draft, sample, fontsReady, rules, templates, brand]);
+  // characters in the fixed text that the sign font lacks: the browser draws them from another font, the PDF can't
+  const fixed = draft ? fixedTexts(draft).map((x) => x.text).join("\n") : "";
+  const [missing, setMissing] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    const t = setTimeout(() => {
+      (fixed ? api.unprintable(fixed.replaceAll("\n", "")) : Promise.resolve([])).then((m) => { if (live) setMissing(m); }, (e) => console.error("letter check failed:", e));
+    }, 250);
+    return () => { live = false; clearTimeout(t); };
+  }, [fixed]);
+  const issues = useMemo(() => (draft && sample && fontsReady
+    ? [...letterIssues(draft, missing), ...templateIssues(draft, { sign: sample, measure: browserMeasure, rules, templates, logo: logoFor(brand) })] : []),
+    [draft, sample, fontsReady, rules, templates, brand, missing]);
   // the real signs in the batch that use this template and don't fit it (what "Make signs" warns about)
   const rowProblems = useMemo(() => {
     if (!draft || !fontsReady) return [];

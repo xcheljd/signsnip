@@ -5,7 +5,7 @@ import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { z } from "zod";
 import { API_PORT, ROOT } from "../core/paths.js";
-import { checkSigns, expandCopies, renderCalibration, renderPdf } from "../core/pdf.js";
+import { checkSigns, expandCopies, renderCalibration, renderPdf, unprintable } from "../core/pdf.js";
 import {
   MAX_ID, dataProblems, deleteBrand, deleteSavedBatch, getBrand, listBrands, listPresets, listSavedBatches, logoInfo,
   readBackground, saveBackground, readBatch, readLogo, removeLogoBackground, restoreLogo, saveLogo, saveNamedBatch, savePresets, upsertBrand, upsertPreset, PresetInputSchema, writeBatch,
@@ -106,6 +106,9 @@ app.post("/api/check", async (c) => {
   const { items } = z.object({ items: z.array(SignSchema) }).parse(await c.req.json());
   return c.json(await checkSigns(items));
 });
+
+/** which characters of a text the sign font can't print (the designer's fixed text) */
+app.post("/api/letters", async (c) => c.json(await unprintable(z.object({ text: z.string().max(10_000) }).parse(await c.req.json()).text)));
 
 app.get("/api/calibration", async (c) => {
   const paper = PaperSchema.parse(c.req.query("paper") ?? "letter");

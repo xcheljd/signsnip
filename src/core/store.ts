@@ -100,7 +100,7 @@ const ORIG = (id: string) => `logos/originals/${id}`;
 
 export function listBrands(): Brand[] {
   const brands = readJson("brands", z.array(BrandSchema), []);
-  return brands.map((b) => ({ ...b, hasLogo: repo().getBlob(LOGO(b.id)) !== null }));
+  return brands.map((b) => ({ ...b, hasLogo: repo().hasBlob(LOGO(b.id)) }));
 }
 export function saveBrands(brands: Brand[]): void {
   writeJson("brands", brands.map((b) => ({ ...b, hasLogo: undefined })));
@@ -136,7 +136,7 @@ export function upsertBrand(input: { id?: string; name: string; collections?: st
   });
   if (idx >= 0) brands[idx] = brand; else brands.push(brand);
   saveBrands(brands);
-  return { ...brand, hasLogo: repo().getBlob(LOGO(id)) !== null, created: !prev };
+  return { ...brand, hasLogo: repo().hasBlob(LOGO(id)), created: !prev };
 }
 /**
  * Add a brand by name (or update the one with that name), optionally with a logo. The logo is
@@ -187,7 +187,7 @@ export async function logoInfo(brandId: string): Promise<LogoInfo | null> {
   const bytes = r.getBlob(LOGO(brandId));
   if (!bytes) return null;
   const stamp = r.stamp(LOGO(brandId));
-  const hasOriginal = r.getBlob(ORIG(brandId)) !== null;
+  const hasOriginal = r.hasBlob(ORIG(brandId));
   const hit = infoCache.get(brandId);
   if (hit && hit.stamp === stamp && hit.size === bytes.length) return { ...hit.info, hasOriginal };
   const info = { ...rasterInfo(await imageOps().decode(bytes)), version: hashBytes(bytes) };
@@ -201,7 +201,7 @@ export async function removeLogoBackground(brandId: string): Promise<LogoInfo> {
   const bytes = r.getBlob(LOGO(brandId));
   if (!bytes) throw new Error(`"${brandId}" has no logo`);
   const cleared = removeBackground(await imageOps().decode(bytes));
-  if (!r.getBlob(ORIG(brandId))) r.setBlob(ORIG(brandId), bytes);
+  if (!r.hasBlob(ORIG(brandId))) r.setBlob(ORIG(brandId), bytes);
   r.setBlob(LOGO(brandId), await imageOps().encodePng(cleared));
   infoCache.delete(brandId);
   return (await logoInfo(brandId))!;
@@ -223,7 +223,7 @@ export const readBackground = (id: string): Uint8Array | null => repo().getBlob(
 export async function saveBackground(input: Uint8Array): Promise<{ image: string; aspect: number }> {
   const { bytes, aspect } = await prepareBackground(input);
   const image = hashBytes(bytes);
-  if (!repo().getBlob(BG(image))) repo().setBlob(BG(image), bytes);
+  if (!repo().hasBlob(BG(image))) repo().setBlob(BG(image), bytes);
   writeJson(RECENT, { ...recentUploads(), [image]: Date.now() }); // also when it was already stored: the user just picked it again
   return { image, aspect };
 }
@@ -248,7 +248,7 @@ export function pruneBackgrounds(keep: Iterable<string> = []): void {
 }
 function writeImages(images: Record<string, string>, ids: Set<string>): void {
   for (const [id, b64] of Object.entries(images)) {
-    if (!ids.has(id) || repo().getBlob(BG(id))) continue;
+    if (!ids.has(id) || repo().hasBlob(BG(id))) continue;
     const bytes = fromBase64(b64);
     if (!imageKind(bytes)) throw new Error(`The file is damaged: background ${id} isn't a PNG or JPEG`);
     repo().setBlob(BG(id), bytes);
@@ -352,7 +352,7 @@ export const templateMatches = (ref: string): Template[] => matchRef(listTemplat
 
 export function saveTemplate(t: Template): Template {
   const parsed = TemplateSchema.parse({ ...t, updatedAt: new Date().toISOString() });
-  if (parsed.background && !readBackground(parsed.background.image)) throw new Error("The background picture is missing. Add it again.");
+  if (parsed.background && !repo().hasBlob(BG(parsed.background.image))) throw new Error("The background picture is missing. Add it again.");
   const all = listTemplates();
   const i = all.findIndex((x) => x.id === parsed.id);
   if (i >= 0) all[i] = parsed; else all.push(parsed);

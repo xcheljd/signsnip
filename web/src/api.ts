@@ -39,6 +39,8 @@ export interface Backend {
   /** undo a delete: the preset back at `index`; one made since under its name or id is kept and this one comes back renamed */
   restorePreset(p: Preset, index: number): Promise<Preset & { renamed: boolean }>;
   check(items: Sign[]): Promise<Warning[]>;
+  /** the characters of a text the sign font can't print */
+  unprintable(text: string): Promise<string[]>;
   saveBatchAs(name: string, batch: Batch): Promise<SavedBatch>;
   loadSaved(id: string): Promise<SavedBatch>;
   deleteSaved(id: string): Promise<unknown>;
@@ -105,6 +107,7 @@ const server: Backend = {
   removePreset: (id) => send(`/api/presets/${id}`, undefined, "DELETE").then((r) => j(r)),
   restorePreset: (p, index) => send("/api/presets/restore", { preset: p, index }).then((r) => j<Preset & { renamed: boolean }>(r)),
   check: (items) => send("/api/check", { items }).then((r) => j<Warning[]>(r)),
+  unprintable: (text) => send("/api/letters", { text }).then((r) => j<string[]>(r)),
   saveBatchAs: (name, batch) => send("/api/batches", { name, batch }).then((r) => j<SavedBatch>(r)),
   loadSaved: (id) => fetch(`/api/batches/${id}`).then((r) => j<SavedBatch>(r)),
   deleteSaved: (id) => send(`/api/batches/${id}`, undefined, "DELETE").then((r) => j(r)),
@@ -170,6 +173,7 @@ export const savePreset = (p: { name: string; sign: Preset["sign"] }) => be().sa
 export const removePreset = (id: string) => be().removePreset(id);
 export const restorePreset = (p: Preset, index: number) => be().restorePreset(p, index);
 export const check = (items: Sign[]) => be().check(items);
+export const unprintable = (text: string) => be().unprintable(text);
 export const saveBatchAs = (name: string, batch: Batch) => be().saveBatchAs(name, batch);
 export const loadSaved = (id: string) => be().loadSaved(id);
 export const deleteSaved = (id: string) => be().deleteSaved(id);

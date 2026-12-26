@@ -340,6 +340,19 @@ export function placeLogo(box: { x: number; y: number; w: number; h: number }, a
   return fitLogo(aspect, box, scale);
 }
 
+/** "the sign font has no “★”, so it prints as an empty box" */
+export const noLetters = (cs: Iterable<string>): string => {
+  const list = [...cs];
+  return `the sign font has no ${list.map((c) => `“${c}”`).join(", ")}, so ${list.length === 1 ? "it prints as an empty box" : "they print as empty boxes"}`;
+};
+/** The fixed text a template prints, per object, as it prints (capitals, cleaned). The only text typed in the designer. */
+export function fixedTexts(t: Template): { objectId: string; text: string }[] {
+  return t.objects.flatMap((o) => {
+    const text = o.type === "text" && o.field === "static" ? printable(o.uppercase ? o.text.toUpperCase() : o.text).trim() : "";
+    return text ? [{ objectId: o.id, text }] : [];
+  });
+}
+
 // ---------- designer checks
 
 export interface TemplateIssue { objectId?: string; level: "error" | "warn" | "info"; message: string }
@@ -392,6 +405,14 @@ export function templateIssues(t: Template, sample?: { sign: Sign; measure: Meas
     }
   }
   return out;
+}
+/** Warnings for fixed text holding any of `missing` (characters the sign font lacks, see unprintable in pdf.ts). */
+export function letterIssues(t: Template, missing: Iterable<string>): TemplateIssue[] {
+  const lacks = new Set(missing);
+  return fixedTexts(t).flatMap(({ objectId, text }) => {
+    const bad = new Set([...text].filter((c) => lacks.has(c)));
+    return bad.size ? [{ objectId, level: "warn" as const, message: `“${text}”: ${noLetters(bad)}. Type something else instead.` }] : [];
+  });
 }
 
 export const newObjectId = (t: Template, base: string) => {

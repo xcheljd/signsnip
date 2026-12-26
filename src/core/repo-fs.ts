@@ -56,6 +56,7 @@ export class FsRepo implements Repo {
     const f = this.blobFile(key);
     return fs.existsSync(f) ? new Uint8Array(fs.readFileSync(f)) : null;
   }
+  hasBlob(key: string) { this.ensure(); return fs.existsSync(this.blobFile(key)); }
   setBlob(key: string, bytes: Uint8Array) { this.ensure(); this.write(this.blobFile(key), bytes); }
   remove(key: string) { fs.rmSync(this.jsonFile(key), { force: true }); fs.rmSync(this.blobFile(key), { force: true }); }
   list(prefix: string) {

@@ -5,8 +5,9 @@ import path from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { buildSign } from "../src/core/batch";
 import { printable } from "../src/core/layout";
-import { checkSigns, renderPdf, setFontSource, type FontSource } from "../src/core/pdf";
+import { checkSigns, renderPdf, setFontSource, unprintable, type FontSource } from "../src/core/pdf";
 import { listTemplates, saveTemplate } from "../src/core/store";
+import { fixedTexts, letterIssues } from "../src/core/template";
 import { DEFAULT_OPTIONS, type Sign, type Warning } from "../src/core/types";
 import { gateTitle, gateWarnings } from "../web/src/printGate";
 import { groupOf } from "../web/src/warningPanel";
@@ -61,6 +62,16 @@ describe("letters on a sign", () => {
     const w = await letters(sign("Harbor", { templateId: "bogo" }));
     expect(w[0]!.message).toContain("“→”, so it prints as an empty box in the fixed text of the");
     expect(warningActions(w[0]!, true)).toEqual(["open-designer"]);
+  });
+  it("the designer's check: which fixed text can't print, and which object to fix", async () => {
+    const t = structuredClone(listTemplates().find((x) => x.id === "final-sale")!);
+    const o = t.objects.find((x) => x.id === "static-1")!;
+    if (o.type === "text") o.text = "Š → sale ★";
+    expect(fixedTexts(t)).toEqual([{ objectId: "static-1", text: "Š → SALE ★" }]);
+    const missing = await unprintable("Š → SALE ★");
+    expect(missing).toEqual(["→", "★"]);
+    expect(letterIssues(t, missing)).toEqual([{ objectId: "static-1", level: "warn", message: "“Š → SALE ★”: the sign font has no “→”, “★”, so they print as empty boxes. Type something else instead." }]);
+    expect(letterIssues(t, [])).toEqual([]);
   });
   it("cleans what keyboards and copy-paste add, so it isn't reported", async () => {
     expect(printable("Cafe\u0301\u202Fx\u2011y ™\uFE0F")).toBe("Café x-y ™");

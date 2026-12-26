@@ -5,7 +5,7 @@ import regularExtUrl from "@fontsource/carlito/files/carlito-latin-ext-400-norma
 import seedBrands from "../../../seed/brands.json";
 import seedPresets from "../../../seed/presets.json";
 import { setImageOps } from "../../../src/core/images";
-import { checkSigns, expandCopies, renderCalibration, renderPdf, setFontSource } from "../../../src/core/pdf";
+import { checkSigns, expandCopies, renderCalibration, renderPdf, setFontSource, unprintable } from "../../../src/core/pdf";
 import { repo, setRepo } from "../../../src/core/repo";
 import * as store from "../../../src/core/store";
 import { BatchSchema, PresetSchema, RulesSchema, SavedBatchSchema, TemplateSchema, type Brand, type Preset } from "../../../src/core/types";
@@ -94,6 +94,7 @@ export async function createBrowserBackend(): Promise<Backend> {
     removePreset: (id) => run(() => store.savePresets(store.listPresets().filter((x) => x.id !== id))),
     restorePreset: (p, index) => run(() => store.restorePreset(PresetSchema.parse(p), index)),
     check: (items) => checkSigns(items),
+    unprintable: (text) => unprintable(text),
     saveBatchAs: (name, batch) => run(() => store.saveNamedBatch(name, BatchSchema.parse(batch))),
     loadSaved: (id) => run(() => {
       const b = store.listSavedBatches().find((x) => x.id === id);

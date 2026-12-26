@@ -6,7 +6,7 @@ import { cellRect, sheetGeometry, MAX_PAGES } from "./geometry.js";
 import { fitLogo, printable, type Measure } from "./layout.js";
 import { getBrand, listTemplates, logoInfo, readBackground, readLogo, readRules } from "./store.js";
 import { imageKind } from "./images.js";
-import { backgroundRect, describeOverflow, fitSign, overflowDetails, type FittedSign } from "./template.js";
+import { backgroundRect, describeOverflow, fitSign, noLetters, overflowDetails, type FittedSign } from "./template.js";
 import { SIGN_H_MM, SIGN_W_MM, type Options, type Rules, type Sign, type Template, type Warning } from "./types.js";
 
 const MM = 72 / 25.4;
@@ -57,6 +57,10 @@ async function missingLetters(text: string, weight: Weight): Promise<string[]> {
   if (!missing.length) return [];
   const ext = await hasLetter(weight, "latin-ext");
   return missing.filter((c) => !ext(c.codePointAt(0)!));
+}
+/** The characters of `text` that can't be printed in either weight (the designer asks as fixed text is typed). */
+export async function unprintable(text: string): Promise<string[]> {
+  return [...new Set([...await missingLetters(text, "bold"), ...await missingLetters(text, "regular")])];
 }
 /** A line as stretches of one font each, the way a browser mixes the same two files on the designer canvas. */
 function stretches(face: Face, text: string): { text: string; font: PDFFont }[] {
@@ -301,7 +305,7 @@ export async function checkSigns(items: Sign[]): Promise<Warning[]> {
     for (const l of f.placed.lines) for (const c of await missingLetters(l.text, l.weight)) (l.role === "static" ? fixed : own).add(c);
     const says = (cs: Set<string>, where: string, fix: string) => cs.size && out.push({
       items: [i], brandId: items[i]!.brandId, level: "warn", code: "missing-letters",
-      message: `Row ${i + 1}: the sign font has no ${[...cs].map((c) => `“${c}”`).join(", ")}, so ${cs.size === 1 ? "it prints as an empty box" : "they print as empty boxes"}${where}. ${fix}`,
+      message: `Row ${i + 1}: ${noLetters(cs)}${where}. ${fix}`,
     });
     says(own, "", "Type something else instead.");
     says(fixed, ` in the fixed text of the “${f.template.name}” template`, "Change it in the designer.");
