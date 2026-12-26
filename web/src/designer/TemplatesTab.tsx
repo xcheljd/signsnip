@@ -1,82 +1,47 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { count } from "../../../src/core/words";
-import {
-  CopyIcon, DownloadIcon, FilePlus2Icon, GridIcon, ImageIcon, PlusIcon, Redo2Icon, RotateCcwIcon, SaveIcon,
-  ScanEyeIcon, SquareDashedIcon, Trash2Icon, TriangleAlertIcon, TypeIcon, Undo2Icon, UploadIcon,
-} from "lucide-react";
+import { CopyIcon, DownloadIcon, FilePlus2Icon, PlusIcon, RotateCcwIcon, SaveIcon, Trash2Icon, UploadIcon } from "lucide-react";
 import { toast } from "sonner";
-import { DEFAULT_TEMPLATES, FIELD_LABELS, describeOverflow, fitSign, fixedTexts, isBuiltin, letterIssues, newObjectId, overflowDetails, resolveTemplate, templateIssues } from "../../../src/core/template";
+import { DEFAULT_TEMPLATES, describeOverflow, fitSign, fixedTexts, isBuiltin, letterIssues, newObjectId, overflowDetails, resolveTemplate, templateIssues } from "../../../src/core/template";
 import { fitLogo } from "../../../src/core/layout";
-import { DEFAULT_RULES, TEXT_FIELDS, type Rules, type Sign, type Template, type TemplateObject, type TextField } from "../../../src/core/types";
+import { DEFAULT_RULES, type Rules, type Sign, type Template, type TemplateObject, type TextField } from "../../../src/core/types";
 import * as api from "../api";
-import { logoVersion, logosKey } from "../logoVersion";
+import { logosKey } from "../logoVersion";
 import { usePdf } from "../App";
 import { PdfView } from "../PdfView";
 import { Inspector } from "./InspectorPanel";
 import { browserMeasure, useSignFonts } from "./measure";
-import { SignCanvas, TemplateThumb, type LogoSource } from "./SignCanvas";
+import { SignCanvas } from "./SignCanvas";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Field, FieldLabel } from "@/components/ui/field";
 import { Kbd } from "@/components/ui/kbd";
-import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Toggle } from "@/components/ui/toggle";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { cn } from "@/lib/utils";
 import { arrowsMoveFocus, controlHasKey, describeTarget, destructiveAllowed } from "./keys";
 import { canvasFit } from "./canvasFit";
 import { useMedia } from "./useMedia";
 import { focusAfterRemoval } from "../focusNext";
 import { byAttr, focusInside, focusWhen } from "../focusRecovery";
-import { LABEL_TEXT } from "../inputHints";
 import { useRoving } from "../useRoving";
 import { useLeaveGuard } from "../leaveGuard";
 import { dropDraft, findDraft, keepDraft } from "./draftStore";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { DesignToolbar, ToolbarButton } from "./DesignToolbar";
+import { CanvasToolbar } from "./CanvasToolbar";
+import { DesignerProblems } from "./DesignerProblems";
+import { ExportDialog, ImportDialog } from "./SetDialogs";
+import { TemplateList, TemplatePicker } from "./TemplateList";
+import { logoSource, sampleSign, slugId, strip } from "./templateUtil";
 
-/** key-order-independent fingerprint (server JSON and local objects list keys in different orders) */
-const canon = (v: unknown): unknown =>
-  Array.isArray(v) ? v.map(canon) : v && typeof v === "object"
-    ? Object.fromEntries(Object.entries(v as Record<string, unknown>).filter(([k, x]) => x !== undefined && k !== "updatedAt").sort(([a], [b]) => a.localeCompare(b)).map(([k, x]) => [k, canon(x)]))
-    : v;
-const strip = (t: Template | null | undefined) => (t ? JSON.stringify(canon(t)) : "");
 const OPTIONS = { grid: "landscape-5x2", paper: "letter", cutMarks: false } as const;
-const LONG = "Deep Field Chronograph Automatic Edition";
-
-function slugId(name: string, taken: Template[]) {
-  const root = name.toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 34) || "template";
-  if (!taken.some((t) => t.id === root)) return root;
-  let n = 2;
-  while (taken.some((t) => t.id === `${root}-${n}`)) n++;
-  return `${root}-${n}`;
-}
-
-export function sampleSign(t: Template, brand: api.BrandWithLogo | undefined, long: boolean): Sign {
-  return {
-    id: "sample", brandId: brand?.id ?? "sample", kind: t.kind, templateId: t.id, prefix: "SELECT",
-    collection: long ? LONG : brand?.collections[0] ?? "Harbor Line", percent: 50, offLabel: "OFF*",
-    price: 199, wasPrice: 395, priceLabel: "NOW", footer: "*MSRP", copies: 1,
-  };
-}
-export const logoSource = (b: api.BrandWithLogo | undefined): LogoSource | null =>
-  b?.logo ? { url: api.logoUrl(b.id, logoVersion(b)), aspect: b.logo.aspect, scale: b.logoScale } : null;
-
 function IconTip({ label, children, ...p }: { label: string } & React.ComponentProps<typeof Button>) {
   return (
     <Tooltip>
@@ -85,16 +50,6 @@ function IconTip({ label, children, ...p }: { label: string } & React.ComponentP
     </Tooltip>
   );
 }
-/** IconTip inside the design toolbar: an item of its roving focus (disabled, it stays reachable by the arrows) */
-function ToolTip({ label, children, disabled, ...p }: { label: string } & React.ComponentProps<typeof Button>) {
-  return (
-    <Tooltip>
-      <TooltipTrigger render={<ToolbarButton disabled={disabled} render={<Button type="button" variant="ghost" size="icon-sm" aria-label={label} focusableWhenDisabled {...p} />} />}>{children}</TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
-    </Tooltip>
-  );
-}
-
 export function TemplatesTab({
   active, templates, brands, items, refresh, rules = DEFAULT_RULES,
   focus, loaded,
@@ -427,6 +382,7 @@ export function TemplatesTab({
 
   const nameOf = (t: Template) => (t.id === currentId ? draft.name || "Untitled" : t.name);
   const kindLine = (t: Template) => { const n = usage(t.id); return `${t.kind === "price" ? "Price" : "Percent off"} · ${n ? `${n} in batch` : "not in batch"}`; };
+  const listProps = { templates, currentId, draft, brand, fontsReady, nameOf, kindLine, onOpen: requestOpen };
   const listActions = (
     <>
       <DropdownMenu>
@@ -454,64 +410,13 @@ export function TemplatesTab({
       <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={(e) => onFile(e.target.files?.[0])} />
       {/* ------- template list (wide screens): as tall as the window at most, scrolls on its own */}
       {wide && (
-        <Card className="sticky top-[calc(var(--chrome)+0.75rem)] max-h-[calc(100svh-var(--chrome)-1.5rem)]">
-          <CardHeader>
-            <CardTitle id="template-list-title">Templates</CardTitle>
-            <CardDescription>The layout every sign is printed with.</CardDescription>
-          </CardHeader>
-          {/* a list with one Tab stop (on the open template until another is focused): Up / Down / Home / End move,
-              typing a name's first letters jumps to it, Enter or Space opens it (asking first about unsaved edits) */}
-          <CardContent ref={listRef} role="listbox" aria-labelledby="template-list-title" aria-orientation="vertical" {...templateList.groupProps}
-            className="flex min-h-0 flex-col gap-1 overflow-y-auto py-0.5">
-            {templates.map((t, k) => (
-              // border-0 and p-2: the row keeps the box the plain button had (Item's transparent border would add 2 px per row).
-              // Named by the template's name; the kind line is its description.
-              <Item key={t.id} role="option" aria-selected={t.id === currentId} aria-labelledby={`${listId}-${k}-name`} aria-describedby={`${listId}-${k}-kind`} {...templateList.itemProps(t.id)} onClick={() => requestOpen(t.id)} data-template={t.id} title={nameOf(t)}
-                className={cn("shrink-0 cursor-default gap-3 border-0 p-2 text-left hover:bg-muted", t.id === currentId && "bg-accent text-accent-foreground hover:bg-accent")}>
-                {/* the thumbnail stays centred beside the name (ItemMedia otherwise drops 2 px and to the top beside a description) */}
-                <ItemMedia className="group-has-data-[slot=item-description]/item:translate-y-0 group-has-data-[slot=item-description]/item:self-center">
-                  {fontsReady ? <TemplateThumb template={t.id === currentId ? draft : t} sign={sampleSign(t, brand, false)} logo={logoSource(brand)} width={38} /> : <Skeleton className="h-14 w-[38px]" />}
-                </ItemMedia>
-                <ItemContent className="min-w-0 gap-0">
-                  <ItemTitle id={`${listId}-${k}-name`} data-template-name className="line-clamp-2 w-full leading-5 break-words">{nameOf(t)}</ItemTitle>
-                  <ItemDescription id={`${listId}-${k}-kind`} className={cn("text-xs leading-4", t.id === currentId && "text-accent-foreground")}>{kindLine(t)}</ItemDescription>
-                </ItemContent>
-                {t.id === currentId && dirty && <ItemActions><span className="size-2 shrink-0 rounded-full bg-primary" aria-label="unsaved changes" /></ItemActions>}
-              </Item>
-            ))}
-          </CardContent>
-          <CardFooter className="flex flex-wrap gap-2">{listActions}</CardFooter>
-        </Card>
+        <TemplateList {...listProps} listRef={listRef} listId={listId} roving={templateList} dirty={dirty} actions={listActions} />
       )}
 
       {/* ------- canvas column (with the compact template picker above it below 1280 px) */}
       <div ref={column} className="flex min-w-0 flex-col gap-4">
       {!wide && (
-        <div className="flex flex-wrap items-center gap-2" data-template-bar>
-          {/* contents: the label and the picker stay items of this wrapping row, so they wrap and share the room as before */}
-          <Field orientation="horizontal" className="contents *:data-[slot=field-label]:flex-none">
-          <FieldLabel htmlFor="template-picker" className="text-sm text-muted-foreground">Template</FieldLabel>
-          <Select value={currentId} items={templates.map((t) => ({ value: t.id, label: nameOf(t) }))} onValueChange={(v) => v && requestOpen(v as string)}>
-            <SelectTrigger id="template-picker" data-template-picker title={draft.name || "Untitled"} className="min-w-0 flex-1 basis-56 bg-card"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                {templates.map((t) => (
-                  <SelectItem key={t.id} value={t.id} title={nameOf(t)} data-template-option={t.id}>
-                    <span className="flex min-w-0 flex-1 items-center gap-2 py-0.5 whitespace-normal">
-                      {fontsReady ? <TemplateThumb template={t.id === currentId ? draft : t} sign={sampleSign(t, brand, false)} logo={logoSource(brand)} width={24} /> : <Skeleton className="h-9 w-6" />}
-                      <span className="flex min-w-0 flex-1 flex-col">
-                        <span data-template-name className="line-clamp-2 font-medium break-words">{nameOf(t)}</span>
-                        <span className="text-xs text-muted-foreground">{kindLine(t)}</span>
-                      </span>
-                    </span>
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-          </Field>
-          <div className="flex flex-wrap gap-2">{listActions}</div>
-        </div>
+        <TemplatePicker {...listProps} actions={listActions} />
       )}
       {backNote && <Alert role="status" data-notice="draft-back"><RotateCcwIcon /><AlertDescription>{backNote}</AlertDescription></Alert>}
       <Card className="gap-0 overflow-visible pt-0">
@@ -540,46 +445,9 @@ export function TemplatesTab({
           {/* one Tab stop (Base UI Toolbar): Left / Right / Home / End move between the controls; Design / Print
               preview are part of the same order. Disabled Undo / Redo / Add logo stay reachable and say why. */}
           <div data-designer-toolbar className="@container/tb px-(--card-spacing)">
-          <DesignToolbar label="Design tools" className="flex flex-wrap items-center gap-1">
-            <DropdownMenu>
-              <ToolbarButton render={<DropdownMenuTrigger render={<Button type="button" size="sm" variant="outline" />} />}><TypeIcon data-icon="inline-start" />Add text</ToolbarButton>
-              <DropdownMenuContent align="start">
-                <DropdownMenuGroup>
-                  <DropdownMenuLabel>What should it show?</DropdownMenuLabel>
-                  {TEXT_FIELDS.filter((f) => f !== "static").map((f) => <DropdownMenuItem key={f} onClick={() => addText(f)}>{FIELD_LABELS[f]}</DropdownMenuItem>)}
-                </DropdownMenuGroup>
-                <DropdownMenuSeparator />
-                <DropdownMenuGroup>
-                  <DropdownMenuItem onClick={() => addText("static")}>Fixed text (same on every sign)</DropdownMenuItem>
-                </DropdownMenuGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-            {/* disabled (a logo box exists) it stays focusable, so the tooltip saying why still shows */}
-            <Tooltip>
-              <TooltipTrigger render={<ToolbarButton disabled={draft.objects.some((o) => o.type === "logo")} render={<Button type="button" size="sm" variant="outline" focusableWhenDisabled className="data-disabled:opacity-50" onClick={addLogo} />} />}>
-                <ImageIcon data-icon="inline-start" />Add logo
-              </TooltipTrigger>
-              <TooltipContent>{draft.objects.some((o) => o.type === "logo") ? "This template already has a logo box. Select it to move or resize it." : "Add a box for the brand's logo"}</TooltipContent>
-            </Tooltip>
-            <ToolTip label="Undo (Ctrl+Z)" className="ml-1 data-disabled:opacity-50" disabled={!past.current.length} onClick={undo}><Undo2Icon /></ToolTip>
-            <ToolTip label="Redo (Ctrl+Shift+Z)" className="data-disabled:opacity-50" disabled={!future.current.length} onClick={redo}><Redo2Icon /></ToolTip>
-            <Tooltip>
-              <TooltipTrigger render={<ToolbarButton render={<Toggle size="sm" variant="outline" className="ml-1" pressed={snap} onPressedChange={setSnap} aria-label="Snap" />} />}>
-                <GridIcon /><span className="@max-[40rem]/tb:sr-only pointer-coarse:@max-[42rem]/tb:sr-only">Snap</span>
-              </TooltipTrigger>
-              <TooltipContent>Snap to 0.5 mm, the centre and other objects. Hold Alt to drag freely.</TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger render={<ToolbarButton render={<Toggle size="sm" variant="outline" pressed={showBoxes} onPressedChange={setShowBoxes} aria-label="Show boxes" />} />}>
-                <SquareDashedIcon /><span className="@max-[40rem]/tb:sr-only pointer-coarse:@max-[42rem]/tb:sr-only">Boxes</span>
-              </TooltipTrigger>
-              <TooltipContent>Show boxes</TooltipContent>
-            </Tooltip>
-            <ToggleGroup variant="outline" size="sm" spacing={0} className="ml-auto" aria-label="View" value={[view]} onValueChange={(v) => v[0] && setView(v[0] as "design" | "print")}>
-              <ToggleGroupItem value="design">Design</ToggleGroupItem>
-              <ToggleGroupItem value="print"><ScanEyeIcon />Print preview</ToggleGroupItem>
-            </ToggleGroup>
-          </DesignToolbar>
+          <CanvasToolbar hasLogo={draft.objects.some((o) => o.type === "logo")} addText={addText} addLogo={addLogo}
+            canUndo={past.current.length > 0} canRedo={future.current.length > 0} undo={undo} redo={redo}
+            snap={snap} setSnap={setSnap} showBoxes={showBoxes} setShowBoxes={setShowBoxes} view={view} setView={setView} />
           </div>
         </div>
 
@@ -623,45 +491,8 @@ export function TemplatesTab({
             <Kbd>←↑→↓</Kbd> 0.1 mm <Kbd>Shift</Kbd> 1 mm <Kbd>Del</Kbd> remove <Kbd>Ctrl+S</Kbd> save
           </p>
 
-          {issues.filter((i) => i.level !== "info").length > 0 && (
-            <ul className="flex flex-col gap-1 text-sm">
-              {issues.filter((i) => i.level !== "info").map((i, k) => (
-                <li key={k}>
-                  {/* border-0 p-0 w-fit: a line of text as wide as its words, as before (Item's border and padding would move every line) */}
-                  <Item render={<button type="button" />} className={cn("w-fit items-start gap-2 border-0 p-0 text-left", i.level === "error" ? "text-destructive" : "text-foreground")} onClick={() => i.objectId && setSelected(i.objectId)}>
-                    <ItemMedia variant="icon" className="mt-0.5"><TriangleAlertIcon className={cn(i.level === "warn" && "text-warning")} /></ItemMedia>
-                    <ItemContent>{i.message}</ItemContent>
-                  </Item>
-                </li>
-              ))}
-            </ul>
-          )}
-          {rowProblems.length > 0 && (
-            <section aria-label="Batch signs that don't fit" className="flex flex-col gap-2 rounded-lg border p-3 text-sm">
-              <p className="font-medium">
-                {(() => {
-                  const bad = new Set(rowProblems.filter((p) => !p.d.harmless).map((p) => p.i)).size;
-                  const tight = new Set(rowProblems.filter((p) => p.d.harmless).map((p) => p.i)).size;
-                  const n = (k: number) => count(k, "sign");
-                  return [bad && `${n(bad)} in your batch ${bad === 1 ? "runs" : "run"} into something`, tight && `${n(tight)} ${tight === 1 ? "is" : "are"} a tight fit but ${tight === 1 ? "prints" : "print"} fine`].filter(Boolean).join(" · ");
-                })()}
-              </p>
-              <ul className="flex flex-col gap-2">
-                {rowProblems.toSorted((a, b) => Number(a.d.harmless) - Number(b.d.harmless)).map((p, k) => (
-                  <li key={k} className="flex items-start gap-2">
-                    <TriangleAlertIcon className={cn("mt-0.5 size-4 shrink-0", p.d.harmless ? "text-muted-foreground" : "text-warning")} />
-                    <span className="min-w-0 flex-1">Row {p.i + 1}: {p.message}</span>
-                    <Button type="button" size="sm" variant="outline" className="shrink-0" onClick={() => { setPreviewRow(p.i); setBrandId(p.brandId); setLong(false); setSelected(p.d.objectId); setView("design"); }}>
-                      Show it
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-          {issues.some((i) => i.level === "info") && (
-            <p className="text-xs text-muted-foreground">{issues.filter((i) => i.level === "info").map((i) => i.message).join(" ")}</p>
-          )}
+          <DesignerProblems issues={issues} rowProblems={rowProblems} onSelect={setSelected}
+            onShowRow={(p) => { setPreviewRow(p.i); setBrandId(p.brandId); setLong(false); setSelected(p.d.objectId); setView("design"); }} />
         </CardContent>
 
       </Card>
@@ -760,94 +591,5 @@ export function TemplatesTab({
           }} />
       )}
     </div>
-  );
-}
-
-function ExportDialog({ open, onOpenChange, templates, current, dirty }: { open: boolean; onOpenChange: (o: boolean) => void; templates: Template[]; current: string; dirty: boolean }) {
-  const [picked, setPicked] = useState<Set<string>>(new Set([current]));
-  const [name, setName] = useState("");
-  useEffect(() => { if (open) setPicked(new Set([current])); }, [open, current]);
-  const all = picked.size === templates.length;
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>Export a template set</DialogTitle>
-          <DialogDescription>Saves the chosen layouts to a .signsnip.json file you can keep, back up or import on another computer.</DialogDescription>
-        </DialogHeader>
-        <Field>
-          <FieldLabel htmlFor="set-name">Set name</FieldLabel>
-          <Input id="set-name" placeholder="e.g. Holiday 2026" value={name} {...LABEL_TEXT} onChange={(e) => setName(e.target.value)} />
-        </Field>
-        <Field>
-          <div className="flex items-center justify-between">
-            <FieldLabel>Templates</FieldLabel>
-            <Button type="button" size="xs" variant="ghost" onClick={() => setPicked(all ? new Set() : new Set(templates.map((t) => t.id)))}>{all ? "Select none" : "Select all"}</Button>
-          </div>
-          <div className="flex max-h-64 flex-col gap-2 overflow-y-auto rounded-lg border p-3">
-            {templates.map((t) => (
-              <Field key={t.id} orientation="horizontal">
-                <Checkbox id={`ex-${t.id}`} checked={picked.has(t.id)} onCheckedChange={(c) => { const n = new Set(picked); if (c) n.add(t.id); else n.delete(t.id); setPicked(n); }} />
-                <FieldLabel htmlFor={`ex-${t.id}`} className="font-normal">{t.name} <span className="text-muted-foreground">· {t.kind === "price" ? "price" : "percent"}</span></FieldLabel>
-              </Field>
-            ))}
-          </div>
-          {dirty && picked.has(current) && <FieldDescription>The current template has unsaved edits. The file gets the last saved version.</FieldDescription>}
-        </Field>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button disabled={!picked.size} onClick={async () => {
-            try {
-              api.saveDownload(await api.exportTemplates([...picked], name));
-              onOpenChange(false); toast(`Exported ${count(picked.size, "template")}`);
-            } catch (e) { toast.error((e as Error).message); }
-          }}>
-            <DownloadIcon data-icon="inline-start" />Download
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function ImportDialog({ data, onClose, onDone }: { data: { raw: unknown; preview: api.SetPreview }; onClose: () => void; onDone: (r: api.ImportResult) => Promise<void> }) {
-  const rows = data.preview.templates;
-  const [picked, setPicked] = useState<Set<string>>(new Set(rows.filter((r) => r.status !== "same").map((r) => r.id)));
-  const [mode, setMode] = useState<"keep-both" | "replace">("keep-both");
-  const conflicts = rows.filter((r) => r.status === "conflict" && picked.has(r.id)).length;
-  const STATUS = { new: { label: "New", variant: "secondary" }, same: { label: "Already have it", variant: "outline" }, conflict: { label: "Differs from yours", variant: "destructive" } } as const;
-  return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>Import {data.preview.name ? `“${data.preview.name}”` : "template set"}</DialogTitle>
-          <DialogDescription>{count(rows.length, "template")}, exported {new Date(data.preview.exportedAt).toLocaleDateString()}.</DialogDescription>
-        </DialogHeader>
-        <div className="flex max-h-64 flex-col gap-2 overflow-y-auto rounded-lg border p-3">
-          {rows.map((r) => (
-            <Field key={r.id} orientation="horizontal" data-disabled={r.status === "same" || undefined}>
-              <Checkbox id={`im-${r.id}`} disabled={r.status === "same"} checked={picked.has(r.id)} onCheckedChange={(c) => { const n = new Set(picked); if (c) n.add(r.id); else n.delete(r.id); setPicked(n); }} />
-              <FieldLabel htmlFor={`im-${r.id}`} className="flex-1 font-normal">{r.name}</FieldLabel>
-              <Badge variant={STATUS[r.status].variant}>{STATUS[r.status].label}</Badge>
-            </Field>
-          ))}
-        </div>
-        {conflicts > 0 && (
-          <Field>
-            <FieldLabel>When a template differs from yours</FieldLabel>
-            <RadioGroup value={mode} onValueChange={(v) => setMode(v as "keep-both" | "replace")}>
-              <Field orientation="horizontal"><RadioGroupItem value="keep-both" id="m-keep" /><FieldLabel htmlFor="m-keep" className="font-normal">Keep both (import as a copy)</FieldLabel></Field>
-              <Field orientation="horizontal"><RadioGroupItem value="replace" id="m-replace" /><FieldLabel htmlFor="m-replace" className="font-normal">Replace mine with the imported one</FieldLabel></Field>
-            </RadioGroup>
-          </Field>
-        )}
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button disabled={!picked.size} onClick={async () => {
-            try { const r = await api.importSet(data.raw, mode, [...picked]); onClose(); await onDone(r); } catch (e) { toast.error((e as Error).message); }
-          }}><UploadIcon data-icon="inline-start" />Import {picked.size || ""}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }
