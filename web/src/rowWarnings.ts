@@ -14,13 +14,14 @@ export const ACTION_LABEL: Record<WarningAction, string> = {
  * The actions for one warning, by the same rules as the warning list above the batch (BatchPanel):
  * Remove background for a logo on a box, Open brand for a missing or low-resolution logo of a brand
  * that still exists, See it in the designer for text too big for its box, Edit sign for text below
- * the minimum, a "was" price that isn't higher, or a template of the other kind.
+ * the minimum or with letters the font lacks (fixed text: the designer), a "was" price that isn't higher, or a template of the other kind.
  */
 export function warningActions(w: Warning, brandExists: boolean): WarningAction[] {
   const out: WarningAction[] = [];
   if (w.code === "logo-background") out.push("remove-background");
   if ((w.code === "low-res-logo" || w.code === "no-logo") && brandExists) out.push("open-brand");
   if (w.code === "small-text" && /too big for its box/.test(w.message)) out.push("open-designer");
+  if (w.code === "missing-letters") out.push(/in the fixed text of/.test(w.message) ? "open-designer" : "edit-sign");
   if (w.code === "small-text" || w.code === "was-price" || w.code === "kind-mismatch") out.push("edit-sign");
   return out;
 }

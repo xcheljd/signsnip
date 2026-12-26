@@ -16,12 +16,19 @@ export const browserMeasure: Measure = (text, pt, weight = "bold") => {
 
 let ready: Promise<void> | null = null;
 export function loadSignFonts(): Promise<void> {
-  ready ??= Promise.all([document.fonts.load("700 12pt Carlito"), document.fonts.load("400 12pt Carlito")]).then(() => undefined);
+  // the sample text also loads the file with the extra letters (Š, ł...), which the PDF uses for them too
+  ready ??= Promise.all([document.fonts.load("700 12pt Carlito", "AŠ"), document.fonts.load("400 12pt Carlito", "AŠ")]).then(() => undefined);
+  ready.catch(() => { ready = null; }); // a failed download isn't kept: the next call tries again
   return ready;
 }
 /** true once Carlito is loaded (measuring before that would use a fallback font's widths) */
 export function useSignFonts(): boolean {
   const [ok, setOk] = useState(false);
-  useEffect(() => { let live = true; loadSignFonts().then(() => live && setOk(true)); return () => { live = false; }; }, []);
+  useEffect(() => {
+    let live = true, t: ReturnType<typeof setTimeout> | undefined;
+    const load = () => { loadSignFonts().then(() => { if (live) setOk(true); }, () => { if (live) t = setTimeout(load, 3000); }); };
+    load();
+    return () => { live = false; clearTimeout(t); };
+  }, []);
   return ok;
 }

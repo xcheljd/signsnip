@@ -43,7 +43,7 @@ First run copies `seed/` into `data/` (your working copy). Reset by deleting `da
   Works between the local and the hosted app.
 - **Print** opens the print dialog directly; **Download PDF** saves it. Print at 100% / Actual size.
 - **Printer calibration**: press **Print check page** (the first-time notice above the batch) or
-  **Printer check** (in Print settings). It prints a 47 × 70 mm box and rulers. Measure the box to
+  the same button in Print settings. It prints a 47 × 70 mm box and rulers. Measure the box to
   make sure your printer isn't scaling the page.
 
 **Print sheet**: click any sign to edit it, drag signs onto each other to rearrange, click an empty slot

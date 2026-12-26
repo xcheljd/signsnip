@@ -17,6 +17,7 @@ import { BatchPanel, PrintSettings, moveItem, useHeaderHeight } from "./BatchPan
 import { useMedia } from "./designer/useMedia";
 import { BrandsTab } from "./BrandsTab";
 import { PdfView } from "./PdfView";
+import { gateTitle, gateWarnings } from "./printGate";
 import { downloadPdf, printPdf } from "./print";
 import { SheetView } from "./SheetView";
 import { SignEditor, SignFormButtons } from "./SignEditor";
@@ -266,12 +267,12 @@ function SignoApp() {
     });
   };
 
-  /** soft gate: if any sign would still print below the readable minimum, ask first */
+  /** soft gate: if any sign would still print too small or with letters the font lacks, ask first (printGate.ts) */
   const gated = async (action: "print" | "download", force = false) => {
     if (!batch.items.length) { toast("The batch is empty"); return false; }
     if (force) return true;
     try {
-      const small = (await api.check(batch.items)).filter((w) => w.code === "small-text");
+      const small = gateWarnings(await api.check(batch.items));
       if (small.length) { setGate({ action, small }); return false; }
     } catch { /* checks are advisory; never block printing on a failed check */ }
     return true;
@@ -512,13 +513,13 @@ function SignoApp() {
       <AlertDialog open={!!gate} onOpenChange={(o) => !o && setGate(null)}>
         <AlertDialogContent size="lg">
           <AlertDialogHeader>
-            <AlertDialogTitle>{count(gate?.small.length ?? 0, "sign")} will print below {rules.readableMin}pt</AlertDialogTitle>
+            <AlertDialogTitle>{gateTitle(gate?.small ?? [], rules.readableMin)}</AlertDialogTitle>
             <AlertDialogDescription render={<div />}>
               <ul className="mt-1 flex list-disc flex-col gap-1 pl-5 text-left">
                 {gate?.small.slice(0, 5).map((w, i) => <li key={i}>{w.message.replace(/ Add an abbreviation.*$/, "")}</li>)}
                 {(gate?.small.length ?? 0) > 5 && <li>…and {gate!.small.length - 5} more</li>}
               </ul>
-              <p className="mt-3">Fix them with an abbreviation on the <button type="button" className="font-medium text-primary underline underline-offset-2" onClick={() => { setGate(null); setTab("rules"); }}>Text rules</button> tab, a shorter name, or a long-name fallback template.</p>
+              {gate?.small.some((w) => w.code === "small-text") && <p className="mt-3">Fix small text with an abbreviation on the <button type="button" className="font-medium text-primary underline underline-offset-2" onClick={() => { setGate(null); setTab("rules"); }}>Text rules</button> tab, a shorter name, or a long-name fallback template.</p>}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

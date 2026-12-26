@@ -57,6 +57,14 @@ export function maxLogoScale(aspect: number, box = LOGO_BOX): number {
 export const percentText = (s: Pick<Sign, "percent" | "offLabel">) =>
   `${s.percent}% ${s.offLabel}`.trim().toUpperCase();
 
+/**
+ * Text as the sign font can print it: letters typed as base + accent become one character, unusual
+ * spaces and the no-break hyphen become plain ones, and the invisible "show as emoji" marks some
+ * keyboards add after ™ or ® are dropped. What still has no letter in the font is reported (missingLetters in pdf.ts).
+ */
+export const printable = (s: string) =>
+  s.normalize("NFC").replace(/[\uFE0E\uFE0F\u200B-\u200D]/g, "").replace(/\u2011/g, "-").replace(/[\t\u2000-\u200A\u202F\u205F\u3000]/g, " ");
+
 /** $1,295 / $199.99 / $49.50 */
 export function money(n: number): string {
   const cents = Math.round(n * 100) % 100 !== 0;

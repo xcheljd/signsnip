@@ -130,6 +130,12 @@ export async function prepareLogo(bytes: Uint8Array): Promise<{ png: Uint8Array;
 // ---------- background pictures
 /** Big enough for a sharp 47x70 mm print (~550x830 px at 300 dpi) with room to crop. */
 export const MAX_BG = 1600;
+/**
+ * The longest a stored picture can be as base64 text: a see-through MAX_BG x MAX_BG picture that doesn't
+ * compress at all, plus some room. Backups and shared files accept up to this, so whatever the
+ * designer took can always be backed up.
+ */
+export const MAX_PICTURE_B64 = Math.ceil((MAX_BG * MAX_BG * 4 * 1.05 * 4) / 3);
 export function hasTransparency(r: Raster): boolean {
   for (let i = 3; i < r.data.length; i += 4) if (r.data[i]! < 250) return true;
   return false;

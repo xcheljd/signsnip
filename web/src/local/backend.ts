@@ -1,5 +1,7 @@
 import boldUrl from "@fontsource/carlito/files/carlito-latin-700-normal.woff?url";
 import regularUrl from "@fontsource/carlito/files/carlito-latin-400-normal.woff?url";
+import boldExtUrl from "@fontsource/carlito/files/carlito-latin-ext-700-normal.woff?url";
+import regularExtUrl from "@fontsource/carlito/files/carlito-latin-ext-400-normal.woff?url";
 import seedBrands from "../../../seed/brands.json";
 import seedPresets from "../../../seed/presets.json";
 import { setImageOps } from "../../../src/core/images";
@@ -33,7 +35,7 @@ export async function createBrowserBackend(): Promise<Backend> {
   setRepo(r);
   r.onError = (e) => toast.error("Couldn't save to this browser's storage", { id: "signsnip-storage", duration: Infinity, description: `${e.message}. Your changes are only in this tab for now - use Back up to keep a copy.` });
   setImageOps(canvasImages);
-  setFontSource((w) => bytesOf(w === "bold" ? boldUrl : regularUrl));
+  setFontSource((w, set) => bytesOf(set === "latin" ? (w === "bold" ? boldUrl : regularUrl) : w === "bold" ? boldExtUrl : regularExtUrl));
   // ask the browser not to evict our data under storage pressure (best effort)
   void navigator.storage?.persist?.().catch(() => {});
 

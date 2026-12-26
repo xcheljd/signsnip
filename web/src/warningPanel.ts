@@ -12,11 +12,12 @@ import { warningActions, type WarningAction } from "./rowWarnings";
  * background) still show nowhere, as before.
  */
 
-export type WarningGroupId = "logos" | "text" | "prices" | "templates" | "other" | "auto-fit" | "tight";
+export type WarningGroupId = "logos" | "letters" | "text" | "prices" | "templates" | "other" | "auto-fit" | "tight";
 
 /** Short headings; the two note groups keep the titles their boxes had before the panel. */
 export const GROUP_TITLE: Record<WarningGroupId, string> = {
   logos: "Logos",
+  letters: "Letters that can't be printed",
   text: "Text too small",
   prices: "Prices",
   templates: "Templates",
@@ -26,7 +27,7 @@ export const GROUP_TITLE: Record<WarningGroupId, string> = {
 };
 
 /** Warning groups first, notes last. */
-const ORDER: WarningGroupId[] = ["logos", "text", "prices", "templates", "other", "auto-fit", "tight"];
+const ORDER: WarningGroupId[] = ["logos", "letters", "text", "prices", "templates", "other", "auto-fit", "tight"];
 
 /** How many lines the panel shows before "Show all N". */
 export const PANEL_LIMIT = 5;
@@ -52,6 +53,7 @@ export function groupOf(w: Warning): WarningGroupId {
   switch (w.code) {
     case "no-logo": case "low-res-logo": case "logo-background": return "logos";
     case "small-text": case "spill": return "text";
+    case "missing-letters": return "letters";
     case "was-price": return "prices";
     case "kind-mismatch": return "templates";
     default: return "other";

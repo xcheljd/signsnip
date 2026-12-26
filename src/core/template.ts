@@ -1,4 +1,4 @@
-import { fitLogo, money, percentText, wrapWords, type Measure } from "./layout.js";
+import { fitLogo, money, percentText, printable, wrapWords, type Measure } from "./layout.js";
 import {
   DEFAULT_RULES, SIGN_H_MM, SIGN_W_MM, type Abbreviation, type LogoObject, type Rules, type Sign, type Template,
   type TemplateObject, type TextField, type TextObject,
@@ -159,7 +159,7 @@ const capHalf = (pt: number) => pt * PT * 0.36;
 
 /** The text a field prints for this sign, as separately-wrapped segments. */
 export function fieldSegments(o: TextObject, sign: Sign, kind: Sign["kind"]): { text: string; role: PlacedLine["role"] }[] {
-  const up = (s: string) => (o.uppercase ? s.toUpperCase() : s).trim();
+  const up = (s: string) => printable(o.uppercase ? s.toUpperCase() : s).trim();
   const seg = (text: string, role = ROLE[o.field]) => (up(text) ? [{ text: up(text), role }] : []);
   switch (o.field) {
     case "heading": return [...seg(sign.prefix, "prefix"), ...seg(sign.collection, "collection")];

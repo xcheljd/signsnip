@@ -3,7 +3,7 @@ import plainFontkit from "@pdf-lib/fontkit";
 import { cachingFontkit } from "./font-cache.js";
 import { deflateCache } from "./deflate-cache.js";
 import { cellRect, sheetGeometry, MAX_PAGES } from "./geometry.js";
-import { fitLogo, type Measure } from "./layout.js";
+import { fitLogo, printable, type Measure } from "./layout.js";
 import { getBrand, listTemplates, logoInfo, readBackground, readLogo, readRules } from "./store.js";
 import { imageKind } from "./images.js";
 import { backgroundRect, describeOverflow, fitSign, overflowDetails, type FittedSign } from "./template.js";
@@ -12,25 +12,67 @@ import { SIGN_H_MM, SIGN_W_MM, type Options, type Rules, type Sign, type Templat
 const MM = 72 / 25.4;
 const mm = (v: number) => v * MM;
 
+type Weight = "bold" | "regular";
+/** Carlito comes in files by script: everyday letters, and the extra Latin ones (Š, ł, ő...), fetched only when a text needs them. */
+export type FontSet = "latin" | "latin-ext";
 /** Where the Carlito font files come from: node_modules on Node, bundled assets in the browser. */
-export type FontSource = (weight: "bold" | "regular") => Promise<Uint8Array>;
+export type FontSource = (weight: Weight, set: FontSet) => Promise<Uint8Array>;
 let fontSource: FontSource | null = null;
 const fontCache = new Map<string, Promise<Uint8Array>>();
-export function setFontSource(src: FontSource): void { fontSource = src; fontCache.clear(); }
-function fontBytes(weight: "bold" | "regular"): Promise<Uint8Array> {
+const measures = new Map<boolean, Measure>();
+export function setFontSource(src: FontSource): void { fontSource = src; fontCache.clear(); measures.clear(); }
+function fontBytes(weight: Weight, set: FontSet): Promise<Uint8Array> {
   if (!fontSource) throw new Error("No font source configured (call setFontSource first)");
-  let b = fontCache.get(weight);
-  if (!b) { b = fontSource(weight); fontCache.set(weight, b); }
+  const key = `${weight}/${set}`;
+  const hit = fontCache.get(key);
+  if (hit) return hit;
+  const b = fontSource(weight, set);
+  fontCache.set(key, b);
+  // a download that failed isn't kept: the next PDF asks for the file again
+  b.catch(() => { if (fontCache.get(key) === b) fontCache.delete(key); });
   return b;
 }
 /** each font file parsed once and each string laid out once, for every PDF (font-cache.ts) */
 const fontkit = cachingFontkit(plainFontkit);
 /** logos and font files compressed once, for every PDF (deflate-cache.ts) */
 const deflates = deflateCache();
-type Fonts = Record<"bold" | "regular", PDFFont>;
+/** One weight: its everyday font and, when a text needs it, the font with the extra letters. */
+interface Face { base: PDFFont; ext?: PDFFont; inBase: (cp: number) => boolean }
+type Fonts = Record<Weight, Face>;
+
+const hasLetter = async (weight: Weight, set: FontSet) => {
+  const f = fontkit.create(await fontBytes(weight, set));
+  return (cp: number) => f.hasGlyphForCodePoint(cp);
+};
+/** Does any of this (signs, templates, rules) hold a character the everyday font file lacks? Capitals count: signs print in them. */
+async function needsExtra(...content: unknown[]): Promise<boolean> {
+  const has = await hasLetter("bold", "latin");
+  const text = printable(JSON.stringify(content));
+  return [...new Set(text + text.toUpperCase())].some((c) => !has(c.codePointAt(0)!));
+}
+/** The characters of `text` that no font file of the sign font has: they would print as empty boxes. */
+async function missingLetters(text: string, weight: Weight): Promise<string[]> {
+  const base = await hasLetter(weight, "latin");
+  const missing = [...new Set(text)].filter((c) => !base(c.codePointAt(0)!));
+  if (!missing.length) return [];
+  const ext = await hasLetter(weight, "latin-ext");
+  return missing.filter((c) => !ext(c.codePointAt(0)!));
+}
+/** A line as stretches of one font each, the way a browser mixes the same two files on the designer canvas. */
+function stretches(face: Face, text: string): { text: string; font: PDFFont }[] {
+  const { ext } = face;
+  if (!ext) return [{ text, font: face.base }];
+  const out: { text: string; font: PDFFont }[] = [];
+  for (const c of text) {
+    const font = face.inBase(c.codePointAt(0)!) ? face.base : ext;
+    const last = out.at(-1);
+    if (last?.font === font) last.text += c; else out.push({ text: c, font });
+  }
+  return out;
+}
 const hex = (c: string) => rgb(parseInt(c.slice(1, 3), 16) / 255, parseInt(c.slice(3, 5), 16) / 255, parseInt(c.slice(5, 7), 16) / 255);
 
-async function newDoc(title: string) {
+async function newDoc(title: string, extra = false) {
   const doc = await PDFDocument.create();
   doc.registerFontkit(fontkit);
   deflates.attach(doc.context);
@@ -38,19 +80,21 @@ async function newDoc(title: string) {
   doc.setProducer("SignSnip");
   // Ask viewers to default the print dialog to "Actual size" (honoured by Acrobat/most PDF viewers).
   doc.catalog.getOrCreateViewerPreferences().setPrintScaling(PrintScaling.None);
-  const fonts: Fonts = {
-    bold: await doc.embedFont(await fontBytes("bold"), { subset: true }),
-    regular: await doc.embedFont(await fontBytes("regular"), { subset: true }),
-  };
-  const font = fonts.bold;
-  const measure: Measure = (t, size, weight = "bold") => fonts[weight].widthOfTextAtSize(t, size) / MM;
+  const face = async (weight: Weight): Promise<Face> => ({
+    base: await doc.embedFont(await fontBytes(weight, "latin"), { subset: true }),
+    ext: extra ? await doc.embedFont(await fontBytes(weight, "latin-ext"), { subset: true }) : undefined,
+    inBase: await hasLetter(weight, "latin"),
+  });
+  const fonts: Fonts = { bold: await face("bold"), regular: await face("regular") };
+  const font = fonts.bold.base;
+  const measure: Measure = (t, size, weight = "bold") => stretches(fonts[weight], t).reduce((w, r) => w + r.font.widthOfTextAtSize(r.text, size), 0) / MM;
   return { doc, font, fonts, measure };
 }
 
-let measureCache: Measure | undefined;
-async function getMeasure(): Promise<Measure> {
-  if (!measureCache) measureCache = (await newDoc("measure")).measure;
-  return measureCache;
+async function getMeasure(extra: boolean): Promise<Measure> {
+  const m = measures.get(extra) ?? (await newDoc("measure", extra)).measure;
+  measures.set(extra, m);
+  return m;
 }
 
 export interface PdfInfo { bytes: Uint8Array; pages: number; signs: number }
@@ -79,12 +123,15 @@ function drawSign(page: PDFPage, fonts: Fonts, ox: number, oy: number, fitted: F
     page.drawImage(logo.img, { x: ox + mm(r.x), y: oy - mm(r.y + r.h), width: mm(r.w), height: mm(r.h) });
   }
   for (const l of placed.lines) {
-    const font = fonts[l.weight];
     const color = hex(l.color);
     // cy is the optical centre of the caps; baseline sits ~0.32em below it for caps/digits
     const baseline = oy - mm(l.cy) - l.sizePt * 0.32;
     const x = ox + mm(l.x);
-    page.drawText(l.text, { x, y: baseline, size: l.sizePt, font, color });
+    let at = x;
+    for (const r of stretches(fonts[l.weight], l.text)) {
+      page.drawText(r.text, { x: at, y: baseline, size: l.sizePt, font: r.font, color });
+      at += r.font.widthOfTextAtSize(r.text, l.sizePt);
+    }
     if (l.strike) {
       const w = mm(l.w);
       const y = baseline + l.sizePt * 0.3;
@@ -117,10 +164,10 @@ async function embedBackgrounds(doc: PDFDocument, fitted: FittedSign[]) {
 
 /** `templates` overrides the saved ones (the designer previews unsaved edits this way). */
 export async function renderPdf(signs: Sign[], options: Options, mode: "sheet" | "single" = "sheet", templates?: Template[], rules: Rules = readRules()): Promise<PdfInfo> {
-  const { doc, fonts, measure } = await newDoc("SignSnip");
-  const logos = await embedLogos(doc, signs);
   const saved = listTemplates();
   const all = templates ? [...templates, ...saved.filter((t) => !templates.some((o) => o.id === t.id))] : saved;
+  const { doc, fonts, measure } = await newDoc("SignSnip", await needsExtra(signs, all, rules));
+  const logos = await embedLogos(doc, signs);
   const fit = (s: Sign) => fitSign(s, all, measure, rules);
 
   if (mode === "single") {
@@ -213,9 +260,9 @@ export async function renderCalibration(paper: Options["paper"] = "letter"): Pro
 
 /** Pre-print checks: low-res logos, opaque logo boxes, text that had to shrink a lot, missing logos. */
 export async function checkSigns(items: Sign[]): Promise<Warning[]> {
-  const measure = await getMeasure();
   const templates = listTemplates();
   const rules = readRules();
+  const measure = await getMeasure(await needsExtra(items, templates, rules));
   const fitted = items.map((s) => fitSign(s, templates, measure, rules));
   const out: Warning[] = [];
   const byBrand = new Map<string, number[]>();
@@ -247,6 +294,17 @@ export async function checkSigns(items: Sign[]): Promise<Warning[]> {
       if (onPicture.length) out.push({ items: onPicture, brandId, level: "warn", code: "logo-background", message: `${name}'s logo has a white box behind it, which prints as a white rectangle over the background picture. Remove its background.` });
       else out.push({ items: idx, brandId, level: "info", code: "logo-background", message: `${name}'s logo has a white background. Invisible on white paper; remove it if you print on coloured stock.` });
     }
+  }
+  // letters the sign font doesn't have print as empty boxes: say which, and where to change them
+  for (const [i, f] of fitted.entries()) {
+    const own = new Set<string>(), fixed = new Set<string>();
+    for (const l of f.placed.lines) for (const c of await missingLetters(l.text, l.weight)) (l.role === "static" ? fixed : own).add(c);
+    const says = (cs: Set<string>, where: string, fix: string) => cs.size && out.push({
+      items: [i], brandId: items[i]!.brandId, level: "warn", code: "missing-letters",
+      message: `Row ${i + 1}: the sign font has no ${[...cs].map((c) => `“${c}”`).join(", ")}, so ${cs.size === 1 ? "it prints as an empty box" : "they print as empty boxes"}${where}. ${fix}`,
+    });
+    says(own, "", "Type something else instead.");
+    says(fixed, ` in the fixed text of the “${f.template.name}” template`, "Change it in the designer.");
   }
   const logos = new Map<string, Awaited<ReturnType<typeof logoInfo>>>();
   for (const id of new Set(items.map((s) => s.brandId))) logos.set(id, await logoInfo(id));

@@ -23,9 +23,9 @@ setImageOps({
   resize: async (r, width, height) => out(await raw(r).resize({ width, height, fit: "fill" }).raw().toBuffer({ resolveWithObject: true })),
 });
 
-setFontSource(async (weight) => {
+setFontSource(async (weight, set) => {
   const dir = path.dirname(createRequire(import.meta.url).resolve("@fontsource/carlito/package.json"));
-  return new Uint8Array(fs.readFileSync(path.join(dir, "files", `carlito-latin-${weight === "bold" ? 700 : 400}-normal.woff`)));
+  return new Uint8Array(fs.readFileSync(path.join(dir, "files", `carlito-${set}-${weight === "bold" ? 700 : 400}-normal.woff`)));
 });
 
 setRepo(new FsRepo(DATA_DIR, SEED_DIR));

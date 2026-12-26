@@ -16,7 +16,7 @@ npm init -y && npm install playwright@1 axe-core@4
 npx playwright install --only-shell chromium
 ```
 
-You also need `pdftoppm` and `pdfinfo` (poppler-utils) and `python3` on the PATH.
+You also need `pdftoppm`, `pdfinfo` and `pdftotext` (poppler-utils) and `python3` on the PATH.
 
 | Variable | Default | What |
 | --- | --- | --- |
@@ -46,6 +46,7 @@ Each script prints one `PASS`/`FAIL` line per check (with the measured numbers) 
 | `designer.mjs` | canvas beside the inspector at 1024, a free drag lands within 0.2 mm, arrow nudges, Ctrl+Z / Ctrl+D / Delete / Escape, the toolbar's one Tab stop with arrows, Save template stores the layout |
 | `brands.mjs` | one editor open at a time, Name and Collections save on blur, a taken or empty name is refused, a refused name keeps its editor open, adding an existing name adds nothing; Text rules save by themselves (after the pause, and when the tab is left) |
 | `workspace.mjs` | Back up downloads a backup, Restore backup (one dialog) brings it back in a fresh context, Start over, the damaged-data notice (and Close sticks); hosted: the start page, the "doesn't save your work" bar, restore from the start page, the stale-tab notice with two tabs |
+| `safety.mjs` | a letter the sign font lacks is warned about and asked about before printing, Š and Ł reach the PDF; closing the page with unsaved template edits asks first; local: Undo never removes another window's change; hosted: PDFs work again after a font download failed once |
 | `print.mjs` | Download PDF on the samples batch; page 1 rendered with `pdftoppm` (50 dpi, grey) matches `reference/print-samples-p1.json` (44 x 34 cell averages) within a tolerance |
 | `contrast-sweep.mjs` | axe `color-contrast` over 13-14 views (tabs, popovers, dialogs, a toast, bulk bar, warnings, designer, brand editor) in light and dark; `node tests/e2e/contrast-sweep.mjs all --out <file>` runs every axe rule and saves the report |
 

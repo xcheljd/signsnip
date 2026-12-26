@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { animateRows, rowsThatMove } from "./viewTransition";
 import { DEFAULT_OPTIONS, type Batch } from "../../src/core/types";
 import * as api from "./api";
+import { sameBatch } from "./sameBatch";
 import { batchPages, pageLimitError } from "../../src/core/geometry";
 
 const EMPTY: Batch = { items: [], options: DEFAULT_OPTIONS };
@@ -78,6 +79,7 @@ export function useBatch(onRemote: (s: api.State) => void) {
           label: "Undo",
           onClick: (e) => {
             if (past.current.at(-1)?.id === id) { undo(); opts.onUndo?.(document.activeElement === e.currentTarget); }
+            else if (!past.current.some((p) => p.id === id)) toast("Can't undo this any more: the batch was changed in another window, or it was already undone.");
             else toast("You've changed things since. Use the Undo button (or Ctrl+Z) to step back.");
           },
         },
@@ -101,6 +103,11 @@ export function useBatch(onRemote: (s: api.State) => void) {
     // adopt changes from another window only when nothing local is waiting to be saved
     if (initial || (theirs !== serverJson.current && JSON.stringify(ref.current) === serverJson.current)) {
       serverJson.current = theirs;
+      // another window changed the batch: the undo steps hold whole batches from before that, so an
+      // Undo would silently take the other window's change away too. Undo starts over from here.
+      if (!initial && past.current.length && !sameBatch(ref.current, s.batch)) {
+        past.current = []; lastCoalesce.current = null; setCanUndo(false);
+      }
       commit(s.batch);
     }
     loaded.current = true;

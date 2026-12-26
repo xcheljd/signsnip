@@ -45,6 +45,7 @@ import { focusAfterRemoval } from "../focusNext";
 import { byAttr, focusInside, focusWhen } from "../focusRecovery";
 import { LABEL_TEXT } from "../inputHints";
 import { useRoving } from "../useRoving";
+import { useLeaveGuard } from "../leaveGuard";
 import { DesignToolbar, ToolbarButton } from "./DesignToolbar";
 
 /** key-order-independent fingerprint (server JSON and local objects list keys in different orders) */
@@ -165,6 +166,8 @@ export function TemplatesTab({
   useEffect(() => { if (!brandId && brands[0]) setBrandId(brands[0].id); }, [brands, brandId]);
 
   const dirty = !!draft && strip(draft) !== strip(saved);
+  // only real edits (see below: before the saved templates arrive the draft differs without any)
+  useLeaveGuard(dirty && past.current.length > 0);
   // follow the saved copy (after save / edits in another window) when nothing local is pending
   useEffect(() => {
     // "nothing pending" = not dirty, or no edits made yet (the first render starts from the built-in

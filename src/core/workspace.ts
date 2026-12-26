@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { csvToSigns } from "./batch.js";
-import { fromBase64, imageKind, imageOps, toBase64 } from "./images.js";
+import { MAX_PICTURE_B64, fromBase64, imageKind, imageOps, toBase64 } from "./images.js";
 import { DamagedData, repo } from "./repo.js";
 import { count } from "./words.js";
 import {
@@ -25,7 +25,7 @@ const b64Png = z.string().max(8_000_000).refine((s) => {
   return PNG_MAGIC.every((b, i) => head[i] === b);
 }, "not a PNG image");
 
-const b64Picture = z.string().max(12_000_000).refine((s) => imageKind(fromBase64(s.slice(0, 16))) !== null, "not a PNG or JPEG image");
+const b64Picture = z.string().max(MAX_PICTURE_B64).refine((s) => imageKind(fromBase64(s.slice(0, 16))) !== null, "not a PNG or JPEG image");
 
 export const WorkspaceSchema = z.object({
   format: z.enum([WORKSPACE_FORMAT, LEGACY_WORKSPACE_FORMAT]),

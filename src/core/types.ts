@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAX_PICTURE_B64 } from "./images.js";
 
 /** Physical sign size (the paper cut-out that slides into the holder). */
 export const SIGN_W_MM = 47;
@@ -121,7 +122,7 @@ export const TemplateSetSchema = z.object({
   exportedAt: z.string(),
   templates: z.array(TemplateSchema).min(1).max(200),
   /** background images the templates use: image id -> PNG/JPEG (base64) */
-  images: z.record(z.string().regex(/^[a-f0-9]{8,64}$/), z.string().max(12_000_000)).default({}),
+  images: z.record(z.string().regex(/^[a-f0-9]{8,64}$/), z.string().max(MAX_PICTURE_B64)).default({}),
 });
 export type TemplateSet = z.infer<typeof TemplateSetSchema>;
 
@@ -185,7 +186,7 @@ export const BatchFileSchema = z.object({
   logos: z.record(z.string(), z.string().max(8_000_000)).default({}),
   templates: z.array(TemplateSchema).max(200),
   /** background pictures the templates use: image id -> PNG/JPEG (base64) */
-  images: z.record(z.string().regex(/^[a-f0-9]{8,64}$/), z.string().max(12_000_000)).default({}),
+  images: z.record(z.string().regex(/^[a-f0-9]{8,64}$/), z.string().max(MAX_PICTURE_B64)).default({}),
 });
 export type BatchFile = z.infer<typeof BatchFileSchema>;
 
@@ -218,6 +219,6 @@ export interface Warning {
   items: number[];
   brandId: string;
   level: "warn" | "info";
-  code: "low-res-logo" | "logo-background" | "small-text" | "no-logo" | "auto-abbrev" | "auto-template" | "was-price" | "spill" | "kind-mismatch";
+  code: "low-res-logo" | "logo-background" | "small-text" | "no-logo" | "auto-abbrev" | "auto-template" | "was-price" | "spill" | "kind-mismatch" | "missing-letters";
   message: string;
 }

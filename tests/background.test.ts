@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import sharp from "sharp";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -43,6 +44,22 @@ describe("backgroundRect", () => {
     expect(tall.w).toBeCloseTo(SIGN_W_MM);
     expect(tall.h).toBeGreaterThan(SIGN_H_MM);
   });
+});
+
+describe("the biggest picture the designer can take", () => {
+  it("can be backed up, restored and exported with its template", async () => {
+    await useNodeWorkspace(tmpWorkspace("signsnip-bg-big-"));
+    // see-through noise doesn't compress: the worst case for a stored picture
+    const noise = await sharp(randomBytes(1600 * 1600 * 4), { raw: { width: 1600, height: 1600, channels: 4 } }).png().toBuffer();
+    const { image, aspect } = await saveBackground(new Uint8Array(noise));
+    expect(readBackground(image)!.length).toBeGreaterThan(10_000_000);
+    const t = listTemplates().find((x) => x.id === "percent")!;
+    saveTemplate({ ...t, background: { image, aspect, fit: "cover", opacity: 0.3 } });
+    const w = JSON.parse(JSON.stringify(exportWorkspace()));
+    restoreWorkspace(w);
+    expect(readBackground(image)!.length).toBeGreaterThan(10_000_000);
+    expect(Object.keys(parseTemplateSet(exportTemplateSet(["percent"])).images)).toEqual([image]);
+  }, 60_000);
 });
 
 describe("template background pictures (core end-to-end)", () => {

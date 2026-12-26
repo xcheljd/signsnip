@@ -3,6 +3,7 @@ import { describeSummary } from "../../src/core/workspace";
 import { ArchiveRestoreIcon, CircleAlertIcon, RotateCcwIcon, CircleCheckIcon, DatabaseIcon, DownloadIcon, FilePlus2Icon, InfoIcon, ServerOffIcon, ScissorsIcon, SparklesIcon, TriangleAlertIcon } from "lucide-react";
 import { toast } from "sonner";
 import * as api from "./api";
+import { reloadWithoutAsking } from "./leaveGuard";
 import { backupTime } from "./backupTime";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -219,7 +220,7 @@ export function StartPage({ onDone }: { onDone: () => void }) {
 const WORK_BTN = "text-muted-foreground max-lg:h-auto max-lg:flex-col max-lg:gap-0.5 max-lg:px-2 max-lg:py-1 max-lg:text-xs max-lg:has-data-[icon=inline-start]:pl-2 max-sm:px-1.5 max-sm:has-data-[icon=inline-start]:pl-1.5";
 export function WorkspaceButtons({ showBackup }: { showBackup: boolean }) {
   const [open, setOpen] = useState<"" | "restore" | "start">("");
-  const done = () => { setOpen(""); window.location.reload(); };
+  const done = () => { setOpen(""); reloadWithoutAsking(); };
   return (
     <div className="flex items-center gap-2 max-lg:gap-1 max-sm:gap-0.5" role="group" aria-label="Your work">
       {showBackup && (

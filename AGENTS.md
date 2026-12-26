@@ -14,7 +14,8 @@
 - Undo lives in web/src/useBatch.ts (snapshot stack). Toast "Undo" only undoes its own change (checks the top entry id).
 - Logo scale is capped by `maxLogoScale(aspect)` (layout.ts); the slider max uses it, so the control never silently does nothing.
 - Background removal backs up to data/logos/originals/<id>.png; a fresh upload deletes the backup.
-- Browser e2e lives outside the repo for now (Playwright from the Hermes install); run it against `pnpm start` with a fresh `data/`.
+- Sign font = Carlito, `latin` file plus `latin-ext` (Š, ł...) fetched only when a text needs it; pdf.ts draws a line in stretches per file, like the browser does. Characters in neither file print as boxes: `checkSigns` warns (`missing-letters`) and the print gate asks. `printable()` (layout.ts) cleans typed text first.
+- Undo steps hold whole batches, so adopting another window's change clears them (`sameBatch.ts` tells a real change from this tab's own save coming back).
 - Templates: `src/core/template.ts` is the single layout engine (PDF, designer canvas, checks). The designer measures text in the browser with Carlito via canvas (`web/src/designer/measure.ts`); keep fonts identical to the PDF's embedded ones or the canvas will lie.
 - Built-in template ids `percent`/`price` can't be deleted; signs whose template is missing fall back to them. `Sign.templateId` is optional (old batches still load).
 - Template-set import: same id + same layout = skipped; same design under another id = skipped ("as <id>"); otherwise keep-both (renamed copy) or replace.
