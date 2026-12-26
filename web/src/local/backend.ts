@@ -10,7 +10,7 @@ import { repo, setRepo } from "../../../src/core/repo";
 import * as store from "../../../src/core/store";
 import { BatchSchema, PresetSchema, RulesSchema, SavedBatchSchema, TemplateSchema, type Brand, type Preset } from "../../../src/core/types";
 import { checkWorkspacePictures, exportWorkspace, parseWorkspace, restoreWorkspace, startFromScratch, startWithSamples, summarizeWorkspace, workspaceMeta } from "../../../src/core/workspace";
-import { exportBatchFile, importBatchFile, inspectBatchFile, parseBatchFile } from "../../../src/core/batch-file";
+import { addBatchFile, checkBatchFilePictures, exportBatchFile, inspectBatchFile, parseBatchFile } from "../../../src/core/batch-file";
 import { toast } from "sonner";
 import type { Backend, State } from "../api";
 import { canvasImages } from "./canvas-images";
@@ -126,22 +126,18 @@ export async function createBrowserBackend(): Promise<Backend> {
     inspectBackup: (raw) => run(() => summarizeWorkspace(parseWorkspace(raw))),
     restoreBackup: (raw) => quietly(async () => {
       await checkWorkspacePictures(raw); // a damaged picture is refused before anything is replaced
-      await r.clearFailure(); // report only this restore's own writes
-      const s = restoreWorkspace(raw);
-      await r.flush();
+      const s = await r.allOrNothing(() => restoreWorkspace(raw));
       markBackedUp(); // what's here now is exactly what's in that file
       localStorage.setItem(BACKUP_KEYS.changed, String(Date.now() - 1));
       return s;
     }),
     start: (from) => quietly(async () => {
-      await r.clearFailure();
-      if (from === "scratch") startFromScratch();
+      if (from === "scratch") await r.allOrNothing(startFromScratch);
       else {
         const logos: Record<string, Uint8Array> = {};
         for (const [p, url] of Object.entries(seedLogos)) logos[p.split("/").pop()!.replace(/\.png$/, "")] = await bytesOf(url);
-        startWithSamples({ brands: seedBrands as Brand[], presets: seedPresets as Preset[], logos });
+        await r.allOrNothing(() => startWithSamples({ brands: seedBrands as Brand[], presets: seedPresets as Preset[], logos }));
       }
-      await r.flush();
       // a fresh start has nothing worth backing up yet
       localStorage.removeItem(BACKUP_KEYS.backup);
       localStorage.removeItem(BACKUP_KEYS.changed);
@@ -149,10 +145,9 @@ export async function createBrowserBackend(): Promise<Backend> {
     shareBatch: (batch, name) => run(() => json(exportBatchFile(BatchSchema.parse(batch), name), `${slug(name) || "batch"}.signsnip-batch.json`)),
     inspectBatchFile: (raw) => run(() => inspectBatchFile(parseBatchFile(raw))),
     importBatchFile: async (raw) => {
-      await r.clearFailure(); // report only this import's own writes
-      const res = await importBatchFile(raw);
-      await r.flush(); // like a restore: say so now if this browser couldn't store it
-      return res;
+      const f = parseBatchFile(raw);
+      await checkBatchFilePictures(f);
+      return r.allOrNothing(() => addBatchFile(f));
     },
     needsStart: () => workspaceMeta() === undefined,
   };

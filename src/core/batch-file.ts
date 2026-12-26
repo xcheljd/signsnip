@@ -185,6 +185,10 @@ function freshSaved(name: string, saved: SavedBatch[]): { id: string; name: stri
 export async function importBatchFile(raw: unknown): Promise<BatchFileResult> {
   const f = parseBatchFile(raw);
   await checkBatchFilePictures(f);
+  return addBatchFile(f);
+}
+/** The writing half of importBatchFile (its pictures already checked), in one go: nothing else can run in between. */
+export function addBatchFile(f: BatchFile): BatchFileResult {
   const items = f.batch.items.map((s) => SignSchema.parse(s));
   const r = repo();
   const before = {

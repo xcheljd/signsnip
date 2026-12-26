@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { ensureBuilt } from "./lib.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const ALL = ["smoke", "batch", "designer", "brands", "workspace", "safety", "print", "contrast-sweep"];
+const ALL = ["smoke", "batch", "designer", "brands", "workspace", "restore", "safety", "print", "contrast-sweep"];
 const pick = process.argv.slice(2).filter((a) => !a.startsWith("-"));
 const unknown = pick.filter((p) => !ALL.includes(p));
 if (unknown.length) { console.error(`unknown script(s): ${unknown.join(", ")}. Choose from: ${ALL.join(", ")}`); process.exit(2); }

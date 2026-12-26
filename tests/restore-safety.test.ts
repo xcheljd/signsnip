@@ -8,6 +8,7 @@ import {
   dataProblems, duplicateTemplate, listBrands, listPresets, listSavedBatches, listTemplates, readBatch, readRules, saveNamedBatch, upsertBrand,
 } from "../src/core/store";
 import { checkWorkspacePictures, exportWorkspace, restoreWorkspace, startFromScratch, startWithSamples, summarizeWorkspace, workspaceMeta, type Workspace } from "../src/core/workspace";
+import { restoreError } from "../web/src/restoreError";
 import { assertSafeRepo, seedSamples, startServer, tmpWorkspace, useNodeWorkspace } from "./helpers";
 
 /**
@@ -111,6 +112,15 @@ describe("a write that fails part-way is rolled back", () => {
     expect(message).toContain("Restore failed part-way: the disk is full");
     expect(message).toContain("Restore your last backup file again once the problem is fixed.");
     expect(message).not.toContain("nothing was changed");
+  });
+});
+
+describe("what the restore dialog says", () => {
+  it("adds 'nothing was changed' once, and never to a restore that stopped part-way", () => {
+    expect(restoreError("That file isn't a SignSnip backup")).toBe("That file isn't a SignSnip backup. Nothing here was changed.");
+    expect(restoreError("Restore failed and nothing was changed: the disk is full")).toBe("Restore failed and nothing was changed: the disk is full.");
+    const part = "Restore failed part-way: the disk is full. Restore your last backup file again once the problem is fixed.";
+    expect(restoreError(part)).toBe(part);
   });
 });
 

@@ -55,7 +55,6 @@ function req<T>(r: IDBRequest<T>): Promise<T> {
 
 export class BrowserRepo extends MemoryRepo {
   private queue: Promise<void> = Promise.resolve();
-  private failed: Error | null = null;
   onError?: (e: Error) => void;
   private constructor(private db: IDBDatabase) { super(); }
 
@@ -110,30 +109,65 @@ export class BrowserRepo extends MemoryRepo {
   skipped = 0;
   /** the database was closed for another tab; every later write fails (reload to reopen) */
   closed = false;
-  /** Queue one write. A failed write is reported (onError, then flush) and never blocks the next one. */
-  private persist(fn: (tx: IDBTransaction) => void, settled?: () => void) {
-    markChanged();
-    this.queue = this.queue.then(() => new Promise<void>((res) => {
-      let done = false;
-      const fail = (e: unknown) => {
-        if (done) return;
-        done = true;
-        this.failed = e instanceof Error ? e : new Error("Saving to browser storage failed");
-        this.onError?.(this.failed);
-        res();
-      };
+  /** One database transaction: all of `fn`'s writes are stored, or none (also when the page dies half-way). */
+  private transact(fn: (tx: IDBTransaction) => void): Promise<void> {
+    return new Promise<void>((res, rej) => {
+      const fail = (e: unknown) => rej((e as Error | null)?.name === "QuotaExceededError" ? new Error("There is no storage space left for this site") : e instanceof Error ? e : new Error("Saving to browser storage failed"));
       if (this.closed) return fail(new Error("This browser's storage for SignSnip was cleared while this tab was open"));
-      if (otherTabSaved) { done = true; this.skipped++; settled?.(); return res(); } // the reload notice is already on its way
       let tx: IDBTransaction;
       try { tx = this.db.transaction(["json", "blobs"], "readwrite"); } catch (e) { return fail(e); }
-      tx.oncomplete = () => { if (done) return; done = true; settled?.(); tabs?.postMessage("changed"); res(); };
-      tx.onerror = tx.onabort = () => fail(tx.error ?? new Error("Saving to browser storage failed"));
-      try { fn(tx); } catch (e) { fail(e); try { tx.abort(); } catch { /* already finished */ } }
-    }));
+      tx.oncomplete = () => { tabs?.postMessage("changed"); res(); };
+      tx.onerror = tx.onabort = () => fail(tx.error);
+      try { fn(tx); } catch (e) { fail(tx.error ?? e); try { tx.abort(); } catch { /* already finished */ } }
+    });
   }
+  /** Queue one write. A failed write is reported (onError) and never blocks the next one. */
+  private persist(fn: (tx: IDBTransaction) => void, settled?: () => void) {
+    markChanged();
+    this.queue = this.queue.then(async () => {
+      if (otherTabSaved) { this.skipped++; settled?.(); return; } // the reload notice is already on its way
+      try { await this.transact(fn); settled?.(); } catch (e) { this.onError?.(e as Error); }
+    });
+  }
+
+  /** the writes of the allOrNothing() that is running: key -> what to do in the database */
+  private group: Map<string, (tx: IDBTransaction) => void> | null = null;
+  /**
+   * Run `fn` (synchronous) and store everything it writes in one transaction. If it throws, or the
+   * database refuses any part of it, nothing is stored, this tab's copy goes back to what it was, and the
+   * error says so. For changes that replace or add many things at once: restore, start over, a batch file.
+   */
+  async allOrNothing<T>(fn: () => T): Promise<T> {
+    await this.queue; // earlier saves first
+    const before = { json: new Map(this.json), blobs: new Map(this.blobs), stamps: new Map(this.stamps), pending: new Map(this.pending) };
+    const group = this.group = new Map();
+    const written = new Map<string, number>();
+    const undo = () => {
+      for (const key of group.keys()) {
+        if (written.has(key) && this.stamp(key) !== written.get(key)) continue; // edited again since: that edit stays
+        for (const [now, was] of [[this.json, before.json], [this.blobs, before.blobs], [this.stamps, before.stamps], [this.pending, before.pending]] as [Map<string, unknown>, Map<string, unknown>][]) {
+          if (was.has(key)) now.set(key, was.get(key)); else now.delete(key);
+        }
+      }
+    };
+    let out: T;
+    try { out = fn(); } catch (e) { undo(); throw e; } finally { this.group = null; }
+    for (const key of group.keys()) written.set(key, this.stamp(key));
+    const stored = this.queue.then(() => {
+      if (otherTabSaved) throw new Error("SignSnip was changed in another tab. Reload this one first");
+      return this.transact((tx) => { for (const write of group.values()) write(tx); });
+    });
+    this.queue = stored.catch(() => {}); // reported to the caller below
+    try { await stored; } catch (e) { undo(); throw new Error(`This browser couldn't store it, so nothing was changed: ${(e as Error).message}`); }
+    markChanged();
+    for (const key of group.keys()) if (!this.pending.has(key)) forgetUnsaved(localStorage, key);
+    return out;
+  }
+
   override setJson(key: string, value: unknown) {
     super.setJson(key, value);
     const v = structuredClone(value);
+    if (this.group) { this.pending.delete(key); this.group.set(key, (tx) => { tx.objectStore("json").put(v, key); }); return; }
     this.pending.set(key, v);
     if (this.leaving) this.note(key, v);
     this.persist((tx) => tx.objectStore("json").put(v, key), () => this.settle(key, v));
@@ -141,21 +175,16 @@ export class BrowserRepo extends MemoryRepo {
   override setBlob(key: string, bytes: Uint8Array) {
     super.setBlob(key, bytes);
     const copy = bytes.slice().buffer; // store an ArrayBuffer (structured-clonable everywhere)
+    if (this.group) { this.group.set(key, (tx) => { tx.objectStore("blobs").put(copy, key); }); return; }
     this.persist((tx) => tx.objectStore("blobs").put(copy, key));
   }
   override remove(key: string) {
     super.remove(key);
     this.pending.delete(key);
+    if (this.group) { this.group.set(key, (tx) => { tx.objectStore("json").delete(key); tx.objectStore("blobs").delete(key); }); return; }
     forgetUnsaved(localStorage, key);
     this.persist((tx) => { tx.objectStore("json").delete(key); tx.objectStore("blobs").delete(key); });
   }
-  /** resolves when every write so far has reached IndexedDB; throws if any failed */
-  async flush(): Promise<void> {
-    await this.queue;
-    if (this.failed) { const e = this.failed; this.failed = null; throw e; }
-  }
-  /** forget an earlier failure, so the next flush() reports only writes made after this */
-  async clearFailure(): Promise<void> { await this.queue; this.failed = null; }
   /** resolves once every queued write has finished, whether or not it reached IndexedDB */
   settled(): Promise<void> { return this.queue; }
 }

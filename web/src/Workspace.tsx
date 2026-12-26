@@ -4,6 +4,7 @@ import { ArchiveRestoreIcon, CircleAlertIcon, RotateCcwIcon, CircleCheckIcon, Da
 import { toast } from "sonner";
 import * as api from "./api";
 import { reloadWithoutAsking } from "./leaveGuard";
+import { restoreError } from "./restoreError";
 import { backupTime } from "./backupTime";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -295,7 +296,7 @@ function RestoreBackup({ onDone, onCancel }: { onDone: () => void; onCancel: () 
         <Alert variant="destructive">
           <CircleAlertIcon />
           <AlertTitle className="break-all">Couldn't use {error.name}</AlertTitle>
-          <AlertDescription>{error.message} Nothing here was changed.</AlertDescription>
+          <AlertDescription>{restoreError(error.message)}</AlertDescription>
         </Alert>
       )}
       {picked && (
