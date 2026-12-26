@@ -1,4 +1,5 @@
 import { MemoryRepo } from "../../../src/core/repo";
+import { forgetUnsaved, noteUnsaved, unsavedValues } from "./journal";
 
 /**
  * Browser storage: everything lives in memory for instant, synchronous reads (the shared
@@ -78,7 +79,31 @@ export class BrowserRepo extends MemoryRepo {
     ]);
     jk.forEach((k, i) => r.json.set(String(k), jv[i]));
     bk.forEach((k, i) => r.blobs.set(String(k), new Uint8Array(bv[i] as ArrayBuffer)));
+    // edits the last visit couldn't finish saving before its page went away (journal.ts)
+    for (const [key, value] of unsavedValues(localStorage)) {
+      if (JSON.stringify(r.json.get(key)) === JSON.stringify(value)) forgetUnsaved(localStorage, key); else r.setJson(key, value);
+    }
+    // capture: these run before the app's own handlers, whose last saves then go through setJson below
+    const going = (yes: boolean) => () => { r.leaving = yes; if (yes) for (const [key, value] of r.pending) r.note(key, value); };
+    const hide = going(true), back = going(false);
+    window.addEventListener("visibilitychange", () => (document.visibilityState === "hidden" ? hide() : back()), true);
+    window.addEventListener("pagehide", hide, true);
+    window.addEventListener("pageshow", back, true);
     return r;
+  }
+  /** JSON values the database hasn't confirmed yet (the newest per key) */
+  private pending = new Map<string, unknown>();
+  /** the page is hidden or closing: a write may not finish any more */
+  private leaving = false;
+  private note(key: string, value: unknown) {
+    // not over another tab's newer work, not into storage the person just cleared, not half of a restore
+    if (!otherTabSaved && !this.closed && !quiet) noteUnsaved(localStorage, key, value);
+  }
+  /** the database has this value, or it must not be saved any more */
+  private settle(key: string, value: unknown) {
+    if (this.pending.get(key) !== value) return; // a newer one is still on its way
+    this.pending.delete(key);
+    forgetUnsaved(localStorage, key);
   }
 
   /** writes dropped because another tab saved first (see otherTabSaved) */
@@ -86,7 +111,7 @@ export class BrowserRepo extends MemoryRepo {
   /** the database was closed for another tab; every later write fails (reload to reopen) */
   closed = false;
   /** Queue one write. A failed write is reported (onError, then flush) and never blocks the next one. */
-  private persist(fn: (tx: IDBTransaction) => void) {
+  private persist(fn: (tx: IDBTransaction) => void, settled?: () => void) {
     markChanged();
     this.queue = this.queue.then(() => new Promise<void>((res) => {
       let done = false;
@@ -98,10 +123,10 @@ export class BrowserRepo extends MemoryRepo {
         res();
       };
       if (this.closed) return fail(new Error("This browser's storage for SignSnip was cleared while this tab was open"));
-      if (otherTabSaved) { done = true; this.skipped++; return res(); } // the reload notice is already on its way
+      if (otherTabSaved) { done = true; this.skipped++; settled?.(); return res(); } // the reload notice is already on its way
       let tx: IDBTransaction;
       try { tx = this.db.transaction(["json", "blobs"], "readwrite"); } catch (e) { return fail(e); }
-      tx.oncomplete = () => { if (done) return; done = true; tabs?.postMessage("changed"); res(); };
+      tx.oncomplete = () => { if (done) return; done = true; settled?.(); tabs?.postMessage("changed"); res(); };
       tx.onerror = tx.onabort = () => fail(tx.error ?? new Error("Saving to browser storage failed"));
       try { fn(tx); } catch (e) { fail(e); try { tx.abort(); } catch { /* already finished */ } }
     }));
@@ -109,7 +134,9 @@ export class BrowserRepo extends MemoryRepo {
   override setJson(key: string, value: unknown) {
     super.setJson(key, value);
     const v = structuredClone(value);
-    this.persist((tx) => tx.objectStore("json").put(v, key));
+    this.pending.set(key, v);
+    if (this.leaving) this.note(key, v);
+    this.persist((tx) => tx.objectStore("json").put(v, key), () => this.settle(key, v));
   }
   override setBlob(key: string, bytes: Uint8Array) {
     super.setBlob(key, bytes);
@@ -118,6 +145,8 @@ export class BrowserRepo extends MemoryRepo {
   }
   override remove(key: string) {
     super.remove(key);
+    this.pending.delete(key);
+    forgetUnsaved(localStorage, key);
     this.persist((tx) => { tx.objectStore("json").delete(key); tx.objectStore("blobs").delete(key); });
   }
   /** resolves when every write so far has reached IndexedDB; throws if any failed */

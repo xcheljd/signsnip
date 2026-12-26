@@ -15,6 +15,7 @@ import { logosKey } from "./logoVersion";
 import { pdfKey, reusablePdf } from "./pdfKey";
 import { BatchPanel, PrintSettings, moveItem, useHeaderHeight } from "./BatchPanel";
 import { useMedia } from "./designer/useMedia";
+import { dropAllDrafts } from "./designer/draftStore";
 import { BrandsTab } from "./BrandsTab";
 import { PdfView } from "./PdfView";
 import { gateTitle, gateWarnings } from "./printGate";
@@ -93,7 +94,7 @@ export function usePdf(items: Sign[], options: Parameters<typeof api.fetchPdf>[1
 export function App() {
   const [needStart, setNeedStart] = useState(() => api.needsStart());
   const { resolved } = useTheme();
-  if (needStart) return (<><StartPage onDone={() => setNeedStart(false)} /><Toasts theme={resolved} aboveBar={false} /></>);
+  if (needStart) return (<><StartPage onDone={() => { dropAllDrafts(); setNeedStart(false); }} /><Toasts theme={resolved} aboveBar={false} /></>);
   return <SignoApp />;
 }
 
@@ -105,6 +106,7 @@ function SignoApp() {
   const [saved, setSaved] = useState<api.SavedSummary[]>([]);
   const [templates, setTemplates] = useState<Template[]>(DEFAULT_TEMPLATES);
   const [rules, setRules] = useState<Rules>(DEFAULT_RULES);
+  const [loaded, setLoaded] = useState(false);
   const [gate, setGate] = useState<{ action: "print" | "download"; small: Warning[] } | null>(null);
   const [draft, setDraft] = useState<Sign | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -144,6 +146,7 @@ function SignoApp() {
     setNotice(nextNotice(notice.current, s.problems));
     setBrands(keep(s.brands)); setPresets(keep(s.presets)); setSaved(keep(s.saved)); setTemplates(keep(s.templates)); setRules(keep(s.rules));
     setDraft((d) => d ?? blank(s.brands[0]?.id ?? ""));
+    setLoaded(true);
   }, [setNotice]);
   const { batch, update, undo, canUndo, refresh } = useBatch(onRemote);
   useEffect(() => { refresh(true).catch(fail); }, [refresh]);
@@ -382,7 +385,7 @@ function SignoApp() {
         </div>
       )}
       <TabsContent value="templates" className="mx-auto w-full max-w-[96rem] p-3 sm:p-6" keepMounted>
-        <TemplatesTab active={tab === "templates"} templates={templates} brands={brands} items={batch.items} refresh={refresh} rules={rules} focus={focusTemplate} />
+        <TemplatesTab loaded={loaded} active={tab === "templates"} templates={templates} brands={brands} items={batch.items} refresh={refresh} rules={rules} focus={focusTemplate} />
       </TabsContent>
 
       <TabsContent value="rules" className="mx-auto w-full max-w-7xl p-3 sm:p-6">

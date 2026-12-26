@@ -104,7 +104,7 @@ function wipe(): void {
   for (const id of r.list("logos/")) r.remove(`logos/${id}`);
   for (const id of r.list("batches/")) r.remove(`batches/${id}`);
   for (const id of r.list("backgrounds/")) r.remove(`backgrounds/${id}`);
-  for (const k of ["brands", "presets", "batch", "templates", "rules", "meta"]) r.remove(k);
+  for (const k of ["brands", "presets", "batch", "templates", "rules", "meta", "recent-pictures"]) r.remove(k);
 }
 
 /** Decode every picture in a backup, so a damaged one is refused before a restore starts. */
@@ -139,7 +139,7 @@ function snapshot(): Snapshot {
     catch (e) { if (!(e instanceof DamagedData)) throw e; r.setAside?.(key); s.complete = false; }
   };
   const blob = (key: string) => { const b = r.getBlob(key); if (b) s.blobs.push([key, b]); };
-  for (const k of ["brands", "presets", "batch", "templates", "rules", "meta"]) json(k);
+  for (const k of ["brands", "presets", "batch", "templates", "rules", "meta", "recent-pictures"]) json(k);
   for (const id of r.list("batches/")) json(`batches/${id}`);
   for (const id of r.list("logos/")) blob(`logos/${id}`);
   for (const id of r.list("logos/originals/")) blob(`logos/originals/${id}`);

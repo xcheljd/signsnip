@@ -162,6 +162,19 @@ describe("a draft's background picture survives other templates being saved", ()
     expect(saved.background?.image).toBe(image);
     expect(readBackground(image)).not.toBeNull();
   });
+  it("the pick is remembered in the stored data (so also after a restart), for 14 days", async () => {
+    await useNodeWorkspace(tmpWorkspace("signsnip-bg-restart-"));
+    const { image } = await saveBackground(await checks());
+    const days = (n: number) => ({ [image]: Date.now() - n * 24 * 60 * 60 * 1000 });
+    expect(repo().getJson("recent-pictures")).toEqual({ [image]: expect.any(Number) });
+    repo().setJson("recent-pictures", days(13));
+    saveTemplate({ ...tpl("price"), name: "Price A" });
+    expect(readBackground(image)).not.toBeNull();
+    repo().setJson("recent-pictures", days(15));
+    saveTemplate({ ...tpl("price"), name: "Price B" });
+    expect(readBackground(image)).toBeNull();
+    expect(repo().getJson("recent-pictures")).toEqual({});
+  });
   it("a stored picture nothing uses and nobody just picked is still deleted", () => {
     const prev = repo();
     try {

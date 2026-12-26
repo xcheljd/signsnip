@@ -46,6 +46,8 @@ import { byAttr, focusInside, focusWhen } from "../focusRecovery";
 import { LABEL_TEXT } from "../inputHints";
 import { useRoving } from "../useRoving";
 import { useLeaveGuard } from "../leaveGuard";
+import { dropDraft, findDraft, keepDraft } from "./draftStore";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { DesignToolbar, ToolbarButton } from "./DesignToolbar";
 
 /** key-order-independent fingerprint (server JSON and local objects list keys in different orders) */
@@ -95,8 +97,8 @@ function ToolTip({ label, children, disabled, ...p }: { label: string } & React.
 
 export function TemplatesTab({
   active, templates, brands, items, refresh, rules = DEFAULT_RULES,
-  focus,
-}: { active: boolean; templates: Template[]; brands: api.BrandWithLogo[]; items: Sign[]; refresh: () => Promise<unknown>; rules?: Rules; focus?: { row: number; n: number } | null }) {
+  focus, loaded,
+}: { /** the stored templates have arrived (until then `templates` are the built-in layouts) */ loaded: boolean; active: boolean; templates: Template[]; brands: api.BrandWithLogo[]; items: Sign[]; refresh: () => Promise<unknown>; rules?: Rules; focus?: { row: number; n: number } | null }) {
   const fontsReady = useSignFonts();
   const [currentId, setCurrentId] = useState(templates[0]?.id ?? "percent");
   const [previewRow, setPreviewRow] = useState<number | null>(null);
@@ -167,7 +169,47 @@ export function TemplatesTab({
 
   const dirty = !!draft && strip(draft) !== strip(saved);
   // only real edits (see below: before the saved templates arrive the draft differs without any)
-  useLeaveGuard(dirty && past.current.length > 0);
+  const edited = dirty && past.current.length > 0;
+  /** what a draft brought back from an earlier visit looked like: closing without touching it needs no question, it is still kept */
+  const broughtBack = useRef("");
+  const [backNote, setBackNote] = useState("");
+  useLeaveGuard(edited && strip(draft) !== broughtBack.current);
+  // unsaved edits are kept on this device as they are made, and go once they are saved, discarded or undone
+  const [looked, setLooked] = useState(false);
+  useEffect(() => {
+    if (!looked) return;
+    if (edited) keepDraft(draft!, strip(saved)); else { dropDraft(); setBackNote(""); }
+  }, [looked, edited, draft, saved]);
+  const templatesRef = useRef(templates);
+  templatesRef.current = templates;
+  // once per visit, when the stored templates are here: bring back edits an earlier visit left unsaved
+  useEffect(() => {
+    if (!loaded) return;
+    let live = true;
+    void (async () => {
+      const found = await findDraft();
+      if (found) {
+        const { base } = found.draft;
+        let t = found.draft.template, note = "";
+        // "" = not stored (hosted); a request that fails altogether says nothing about the picture
+        const url = t.background && api.backgroundUrl(t.background.image);
+        if (url !== undefined && !(url && await fetch(url).then((r) => r.ok, () => true))) { t = { ...t, background: undefined }; note = " Its background picture is gone, so add that again."; }
+        const now = templatesRef.current.find((x) => x.id === t.id);
+        if (!live || past.current.length) { if (live) setLooked(true); return; } // already editing: it stays for the next visit
+        if (now && strip(now) !== strip(t)) {
+          if (base !== strip(now)) note += " The saved template has changed since, so saving replaces that newer version.";
+          broughtBack.current = strip(t);
+          keepDraft(t, base);
+          past.current = [structuredClone(now)]; future.current = [];
+          setCurrentId(t.id); setDraft(t); setSelected(null);
+          setBackNote(`Your unsaved changes to “${t.name || "Untitled"}” from last time are back. Save the template to keep them, or discard them.${note}`);
+        }
+        dropDraft(found.key);
+      }
+      if (live) setLooked(true);
+    })();
+    return () => { live = false; };
+  }, [loaded]);
   // follow the saved copy (after save / edits in another window) when nothing local is pending
   useEffect(() => {
     // "nothing pending" = not dirty, or no edits made yet (the first render starts from the built-in
@@ -459,6 +501,7 @@ export function TemplatesTab({
           <div className="flex flex-wrap gap-2">{listActions}</div>
         </div>
       )}
+      {backNote && <Alert role="status" data-notice="draft-back"><RotateCcwIcon /><AlertDescription>{backNote}</AlertDescription></Alert>}
       <Card className="gap-0 overflow-visible pt-0">
         {/* title, Save / Discard and the toolbar stay in view under the app header while the page scrolls */}
         <div data-canvas-head className="z-[2] flex flex-col gap-2 rounded-t-xl bg-card pt-4 pb-2 md:sticky md:top-(--chrome)">

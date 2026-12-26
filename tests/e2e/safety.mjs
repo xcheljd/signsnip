@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import { clickToastUndo, newPage, openApp, openTab, playwright, run, serveStatic, size, startLocal, storedState, targets, toastTexts } from "./lib.mjs";
 
 const add = async (page, name) => { await page.fill("#collection", name); await page.press("#collection", "Enter"); await page.waitForTimeout(900); };
+const headingX = (page) => page.locator('svg[role=application] rect[data-object="heading"]').evaluate((r) => Number(Number(r.getAttribute("x")).toFixed(2)));
 const undoButton = (page) => page.getByRole("button", { name: "Undo", exact: true }).first();
 
 await run("safety", async (t, cleanup) => {
@@ -45,14 +46,33 @@ await run("safety", async (t, cleanup) => {
       await page.getByText("unsaved", { exact: true }).waitFor();
       await page.reload(); await page.waitForTimeout(1000);
       t.ok(`${kind}: asks before unsaved template edits are lost`, dialogs.join() === "beforeunload", dialogs.join());
+      // ---- ...and they are back after the page went anyway (all an iPad can offer)
       dialogs.length = 0;
+      const back = page.locator("[data-notice=draft-back]");
       await openTab(page, "Templates");
+      await back.waitFor();
+      t.ok(`${kind}: unsaved template edits come back`, (await headingX(page)) === 4.1 && await page.getByText("unsaved", { exact: true }).isVisible(), await back.innerText());
+      const other = await page.context().newPage(); // the draft belongs to the first tab: a second one must not take it
+      await other.goto(app.url); await other.getByRole("tab", { name: "Templates" }).click(); await other.waitForTimeout(1200);
+      t.ok(`${kind}: another tab doesn't take the draft`, !(await other.locator("[data-notice=draft-back]").isVisible()) && (await headingX(other)) === 4);
+      await other.close();
+      await page.reload(); await page.waitForTimeout(1000);
+      t.ok(`${kind}: no question for edits only brought back`, dialogs.length === 0, dialogs.join());
+      await openTab(page, "Templates");
+      await back.waitFor();
+      await page.getByRole("button", { name: "Discard changes" }).click();
+      await back.waitFor({ state: "detached" });
+      await page.reload(); await page.waitForTimeout(1000);
+      await openTab(page, "Templates"); await page.waitForTimeout(600);
+      t.ok(`${kind}: discarded edits stay gone`, !(await back.isVisible()) && (await headingX(page)) === 4);
       await page.locator('svg[role=application] rect[data-object="heading"]').click();
       await page.keyboard.press("ArrowRight");
       await page.getByRole("button", { name: "Start over" }).click();
       await page.getByRole("dialog").getByRole("button", { name: /samples/i }).click();
       await page.waitForTimeout(1500);
       t.ok(`${kind}: Start over doesn't ask a second time`, dialogs.length === 0 && !(await page.getByRole("dialog").isVisible()), dialogs.join());
+      await openTab(page, "Templates"); await page.waitForTimeout(600);
+      t.ok(`${kind}: Start over drops the draft`, !(await back.isVisible()) && (await headingX(page)) === 4);
       t.ok(`${kind}: no console errors`, page.errors.length === 0, page.errors.join(" | "));
     } finally { await page.context().close(); }
 
@@ -90,6 +110,24 @@ await run("safety", async (t, cleanup) => {
         await add(p, "AFTER BLIP");
         const [f] = await Promise.all([p.waitForEvent("download"), p.getByRole("button", { name: /Download PDF/ }).first().click()]);
         const text = execFileSync("pdftotext", ["-layout", await f.path(), "-"], { encoding: "utf8" });
+        // ---- the browser drops every database write of a page that is going away: the last edits still arrive
+        const kill = () => p.evaluate(() => {
+          const real = IDBDatabase.prototype.transaction;
+          IDBDatabase.prototype.transaction = function (s, mode) { const tx = real.call(this, s, mode); if (mode === "readwrite") queueMicrotask(() => { try { tx.abort(); } catch { /* done */ } }); return tx; };
+        });
+        await kill();
+        await p.fill("#collection", "LAST SECOND"); await p.press("#collection", "Enter");
+        await p.reload(); await p.waitForTimeout(1500);
+        const last = await storedState(p, app);
+        t.ok("hosted: a sign added just before closing is kept", last.batch.items.some((s) => s.collection === "LAST SECOND"), `${last.batch.items.length} rows`);
+        await openTab(p, "Text rules");
+        await kill();
+        const min = p.getByRole("button", { name: /^Increase .*readable minimum/ }).first();
+        const was = last.rules?.readableMin ?? 10;
+        await min.click(); await p.reload(); await p.waitForTimeout(1500);
+        const now = await storedState(p, app);
+        t.ok("hosted: a rule changed just before closing is kept", now.rules?.readableMin > was, `${was} -> ${now.rules?.readableMin}`);
+        t.ok("hosted: nothing is left in the journal", (await p.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("signsnip.unsaved.")))).length === 0);
         t.ok("hosted: PDFs work again after a failed font download", blocked > 0 && text.includes("AFTER BLIP"), `${blocked} blocked`);
       } finally { await p.context().close(); }
     }
